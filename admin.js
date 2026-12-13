@@ -1,149 +1,6 @@
 const $ = (s, root = document) => root.querySelector(s);
 const ADMIN_EMAIL = "quentin.chd03@gmail.com";
 
-const DEFAULT_DIAGNOSES_ADMIN = [
-  {
-    id: "no-signal",
-    title: "Absence totale de signal optique",
-    description: "Aucune puissance détectée au point de mesure.",
-    questions: [
-      { q: "Le signal est-il absent à la PTO ?", a: ["Oui, aucune puissance détectée", "Non, une puissance est mesurée"] },
-      { q: "Le signal est-il également absent au PBO ?", a: ["Oui", "Non", "Point de mesure inaccessible"] },
-      { q: "Les connecteurs ont-ils été contrôlés et nettoyés avec le matériel adapté ?", a: ["Oui", "Non", "Impossible à vérifier"] }
-    ],
-    advice: [
-      "Vérifier le cordon de mesure, le sens de branchement et l'étalonnage de l'appareil.",
-      "Contrôler visuellement les connecteurs avec un équipement adapté. Ne jamais regarder dans une fibre.",
-      "Comparer la présence du signal entre PTO et PBO pour localiser le tronçon suspect.",
-      "Si le signal est absent en amont, documenter le point exact de mesure et transmettre au gestionnaire d'infrastructure."
-    ],
-    caution: "Ne jamais conclure à une fibre coupée sur une seule mesure. Confirmer le résultat avec une seconde vérification.",
-    sort_order: 1
-  },
-  {
-    id: "low-power",
-    title: "Puissance optique trop faible",
-    description: "Une puissance est présente mais semble hors plage attendue.",
-    questions: [
-      { q: "La mesure a-t-elle été réalisée avec un photomètre adapté et vérifié ?", a: ["Oui", "Non"] },
-      { q: "Le connecteur a-t-il été inspecté et nettoyé ?", a: ["Oui", "Non"] },
-      { q: "La mesure a-t-elle été comparée à une référence connue et à la spécification du réseau ?", a: ["Oui", "Non"] }
-    ],
-    advice: [
-      "Confirmer la longueur d'onde et le mode de mesure utilisés.",
-      "Inspecter/nettoyer les connecteurs avec les outils appropriés.",
-      "Vérifier les jarretières, adaptateurs, rayons de courbure et points de raccordement accessibles.",
-      "Comparer la valeur mesurée au budget optique et aux seuils contractuels propres au réseau."
-    ],
-    caution: "Il n'existe pas de seuil universel applicable à tous les réseaux FTTH. Utiliser les spécifications de l'opérateur et de l'infrastructure.",
-    sort_order: 2
-  },
-  {
-    id: "unstable",
-    title: "Signal optique instable",
-    description: "La puissance varie anormalement entre plusieurs mesures.",
-    questions: [
-      { q: "La variation persiste-t-elle après stabilisation du cordon de mesure ?", a: ["Oui", "Non"] },
-      { q: "Les connecteurs et adaptateurs ont-ils été contrôlés ?", a: ["Oui", "Non"] },
-      { q: "Le cheminement présente-t-il une contrainte mécanique ou un rayon de courbure trop serré ?", a: ["Oui", "Non", "Non vérifié"] }
-    ],
-    advice: [
-      "Écarter d'abord un défaut du cordon de mesure ou de l'adaptateur.",
-      "Contrôler la propreté et le maintien des connecteurs.",
-      "Inspecter les zones accessibles : pincement, traction, courbure, écrasement.",
-      "Répéter les mesures dans des conditions identiques et consigner les valeurs."
-    ],
-    caution: "Ne pas manipuler une fibre sous contrainte ni intervenir sur un équipement sans autorisation.",
-    sort_order: 3
-  },
-  {
-    id: "weld",
-    title: "Suspicion de défaut de soudure",
-    description: "Une perte anormale est suspectée sur une épissure.",
-    questions: [
-      { q: "Le défaut est-il localisé par réflectométrie ou mesure comparative ?", a: ["Oui", "Non"] },
-      { q: "La protection et le lovage de l'épissure semblent-ils corrects ?", a: ["Oui", "Non", "Non accessible"] }
-    ],
-    advice: [
-      "Vérifier la cohérence des mesures et les paramètres de l'OTDR.",
-      "Examiner le boîtier et l'organisation des fibres si l'accès est autorisé.",
-      "Contrôler la protection mécanique et l'absence de contrainte sur l'épissure.",
-      "Si une reprise est autorisée, respecter la procédure de l'exploitant et refaire les mesures après intervention."
-    ],
-    caution: "Une anomalie OTDR n'identifie pas toujours à elle seule une soudure défectueuse. Interpréter la trace avec les paramètres adaptés.",
-    sort_order: 4
-  },
-  {
-    id: "continuity",
-    title: "Défaut de continuité",
-    description: "La continuité optique attendue n'est pas confirmée.",
-    questions: [
-      { q: "Le bon cheminement et les bons points de connexion ont-ils été confirmés ?", a: ["Oui", "Non"] },
-      { q: "Le contrôle a-t-il été effectué avec un équipement et une méthode adaptés ?", a: ["Oui", "Non"] }
-    ],
-    advice: [
-      "Confirmer l'identification des fibres et des points de brassage.",
-      "Vérifier les cordons et adaptateurs de test.",
-      "Effectuer le contrôle selon la procédure autorisée, sans regarder dans les connecteurs.",
-      "Tracer le dernier point où la continuité est confirmée et le premier point où elle ne l'est plus."
-    ],
-    caution: "Ne jamais utiliser une source optique non identifiée ou regarder dans une fibre pour vérifier la présence de lumière.",
-    sort_order: 5
-  },
-  {
-    id: "connector",
-    title: "Problème de connectique",
-    description: "Défaut suspecté sur un connecteur ou un adaptateur.",
-    questions: [
-      { q: "Le type de connecteur et le polissage sont-ils compatibles ?", a: ["Oui", "Non", "À confirmer"] },
-      { q: "Le contrôle de propreté a-t-il été réalisé ?", a: ["Oui", "Non"] }
-    ],
-    advice: [
-      "Identifier précisément le connecteur : SC/APC, SC/UPC, LC, etc.",
-      "Ne jamais accoupler des polissages incompatibles (APC/UPC).",
-      "Inspecter et nettoyer avec les outils adaptés avant tout nouvel accouplement.",
-      "Contrôler l'état mécanique de l'adaptateur et refaire une mesure."
-    ],
-    caution: "Un accouplement APC/UPC peut dégrader la liaison et endommager les faces optiques.",
-    sort_order: 6
-  },
-  {
-    id: "cut",
-    title: "Fibre ou câble potentiellement endommagé",
-    description: "Une coupure, un écrasement ou une dégradation mécanique est suspecté.",
-    questions: [
-      { q: "Un dommage physique est-il visible ?", a: ["Oui", "Non", "Zone non accessible"] },
-      { q: "La zone est-elle sécurisée et l'intervention autorisée ?", a: ["Oui", "Non"] }
-    ],
-    advice: [
-      "Sécuriser la zone et ne pas manipuler un câble potentiellement endommagé sans habilitation.",
-      "Repérer précisément l'emplacement et les références disponibles.",
-      "Documenter les constats et les mesures avant toute action.",
-      "Alerter le responsable ou le gestionnaire d'infrastructure selon la procédure."
-    ],
-    caution: "Ne pas ouvrir un ouvrage, un boîtier ou un équipement sans autorisation et sans respecter les règles de sécurité.",
-    sort_order: 7
-  },
-  {
-    id: "service",
-    title: "Puissance correcte mais service indisponible",
-    description: "La mesure optique semble cohérente mais le service ne fonctionne pas.",
-    questions: [
-      { q: "La puissance est-elle conforme à la plage attendue pour cette ligne ?", a: ["Oui", "Non", "Plage inconnue"] },
-      { q: "Les branchements et équipements côté client ont-ils été vérifiés ?", a: ["Oui", "Non"] },
-      { q: "Un défaut de configuration ou d'activation a-t-il été écarté par l'opérateur ?", a: ["Oui", "Non", "Non vérifiable"] }
-    ],
-    advice: [
-      "Confirmer la mesure optique avec la bonne longueur d'onde et la bonne référence.",
-      "Vérifier les branchements et l'état des équipements dans le périmètre autorisé.",
-      "Distinguer défaut optique et défaut de service/configuration.",
-      "Transmettre à l'opérateur les mesures et vérifications effectuées."
-    ],
-    caution: "L'application ne remplace pas les outils de supervision ou d'activation de l'opérateur.",
-    sort_order: 8
-  }
-];
-
 const state = {
   theme: localStorage.getItem("fa-theme") || "light",
   user: null,
@@ -306,7 +163,10 @@ async function loadAllAdminData() {
   }
 
   try {
-    const { data: usersData } = await client.from("profiles").select("id,email,is_admin,created_at").order("created_at", { ascending: false });
+    const { data: usersData } = await client
+      .from("profiles")
+      .select("id,email,is_admin,created_at")
+      .order("created_at", { ascending: false });
     state.profiles = Array.isArray(usersData) ? usersData : [];
   } catch (_) {
     state.profiles = [];
@@ -382,7 +242,7 @@ Autre">${escHtml(reasonsText)}</textarea></div>` +
   return (
     '<div class="panel" style="margin-top:16px">' +
     '<div class="row between">' +
-    '<div><span class="tag">Module actif • Modèles</span><h3 style="margin:8px 0 4px">Modèles de documents</h3><p class="muted" style="margin:0">Gérez les fiches disponibles dans la rubrique Documents.</p></div>' +
+    '<div><span class="tag">Module actif • Modèles</span><h3 style="margin:8px 0 4px">Modèles de documents</h3><p class="muted" style="margin:0">Créez, modifiez ou supprimez les fiches disponibles dans la rubrique Documents.</p></div>' +
     `<button class="btn primary" id="openTplFormBtn" type="button">${showForm ? "Formulaire ouvert" : "+ Nouveau modèle"}</button>` +
     "</div>" +
     formHtml +
@@ -398,7 +258,7 @@ Autre">${escHtml(reasonsText)}</textarea></div>` +
               "</div></div></div>"
           )
           .join("")
-      : '<p class="muted" style="margin-top:14px">Aucun modèle personnalisé enregistré pour le moment.</p>') +
+      : '<p class="muted" style="margin-top:14px">Aucun modèle enregistré pour le moment.</p>') +
     "</div>"
   );
 }
@@ -439,11 +299,9 @@ Contrôler le rayon de courbure">${escHtml(adviceText)}</textarea></div>` +
   return (
     '<div class="panel" style="margin-top:16px">' +
     '<div class="row between">' +
-    '<div><span class="tag">Module actif • Diagnostics</span><h3 style="margin:8px 0 4px">Parcours de diagnostic</h3><p class="muted" style="margin:0">Ajoutez, modifiez ou supprimez les diagnostics guidés.</p></div>' +
-    '<div class="row">' +
-    '<button class="btn subtle" id="seedDiagsBtn" type="button">Importer les défauts</button>' +
+    '<div><span class="tag">Module actif • Diagnostics</span><h3 style="margin:8px 0 4px">Parcours de diagnostic</h3><p class="muted" style="margin:0">Créez, modifiez ou supprimez les diagnostics guidés.</p></div>' +
     `<button class="btn primary" id="openDiagFormBtn" type="button">${showForm ? "Formulaire ouvert" : "+ Nouveau diagnostic"}</button>` +
-    "</div></div>" +
+    "</div>" +
     formHtml +
     (state.diagnostics.length
       ? state.diagnostics
@@ -459,7 +317,7 @@ Contrôler le rayon de courbure">${escHtml(adviceText)}</textarea></div>` +
             );
           })
           .join("")
-      : '<p class="muted" style="margin-top:14px">Aucun diagnostic en base. Cliquez sur <b>Importer les défauts</b> ou <b>+ Nouveau diagnostic</b>.</p>') +
+      : '<p class="muted" style="margin-top:14px">Aucun diagnostic enregistré pour le moment. Cliquez sur <b>+ Nouveau diagnostic</b> pour en créer un.</p>') +
     "</div>"
   );
 }
@@ -724,19 +582,6 @@ function bindAdminEvents() {
       await loadAllAdminData();
     } catch (err) {
       state.message = err.message || "Erreur lors de l'enregistrement du diagnostic.";
-      render();
-    }
-  });
-
-  $("#seedDiagsBtn")?.addEventListener("click", async () => {
-    try {
-      const client = await ensureSupabase();
-      const { error } = await client.from("diagnostics").upsert(DEFAULT_DIAGNOSES_ADMIN, { onConflict: "id" });
-      if (error) throw error;
-      state.message = "Diagnostics par défaut importés.";
-      await loadAllAdminData();
-    } catch (err) {
-      state.message = err.message || "Erreur lors de l'import des diagnostics.";
       render();
     }
   });
