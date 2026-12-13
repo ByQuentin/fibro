@@ -31,6 +31,13 @@ const nav = [
 let supabaseClient = null;
 let supabaseLoading = null;
 
+function withTimeout(promise, ms=8000, label="network-timeout"){
+ return Promise.race([
+  promise,
+  new Promise((_,reject)=>setTimeout(()=>reject(new Error(label)),ms))
+ ]);
+}
+
 function loadScriptOnce(src){
  return new Promise((resolve,reject)=>{
   if(document.querySelector(`script[src="${src}"]`)){resolve();return}
@@ -56,8 +63,12 @@ async function refreshCurrentUserRole(){
  }
  state.admin.isAdmin=isFallbackAdmin(u);
  try{
-  const client=await ensureSupabase();
-  const {data,error}=await client.from("profiles").select("is_admin").eq("id",u.id).maybeSingle();
+  const client=await withTimeout(ensureSupabase(),8000,"network-timeout");
+  const {data,error}=await withTimeout(
+   client.from("profiles").select("is_admin").eq("id",u.id).maybeSingle(),
+   6000,
+   "network-timeout"
+  );
   if(!error && data){
    state.admin.isAdmin=Boolean(data.is_admin || isFallbackAdmin(u));
   }
@@ -70,11 +81,12 @@ async function loadUsersList(force=false){
  if(state.admin.usersLoaded && !force) return state.admin.users;
  state.admin.userError=null;
  try{
-  const client=await ensureSupabase();
-  const {data,error}=await client
-   .from("profiles")
-   .select("id,email,is_admin,created_at")
-   .order("created_at",{ascending:true});
+  const client=await withTimeout(ensureSupabase(),8000,"network-timeout");
+  const {data,error}=await withTimeout(
+   client.from("profiles").select("id,email,is_admin,created_at").order("created_at",{ascending:true}),
+   6000,
+   "network-timeout"
+  );
   if(error) throw error;
   state.admin.users=Array.isArray(data)?data:[];
   state.admin.usersLoaded=true;
@@ -89,26 +101,34 @@ async function ensureSupabase(){
  if(supabaseClient) return supabaseClient;
  if(supabaseLoading) return supabaseLoading;
  supabaseLoading=(async()=>{
-  const cfg=window.FIBRO_CONFIG||{};
-  if(!cfg.SUPABASE_URL||cfg.SUPABASE_URL.includes("TON-PROJET")){throw new Error("config-missing")}
-  await loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.106.0/dist/umd/supabase.js");
-  supabaseClient=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_PUBLISHABLE_KEY);
-  supabaseClient.auth.onAuthStateChange(async(_evt,session)=>{
-   state.auth.user=session?.user||null;
-   if(state.auth.user){
-    await refreshCurrentUserRole();
-    await loadDocumentTemplates();
-    if(isAdmin()) await loadUsersList();
-   }else{
-    state.admin.isAdmin=false;
-    state.admin.users=[];
-    state.admin.usersLoaded=false;
-    state.templates=DEFAULT_DOC_TEMPLATES.slice();
-    state.templatesLoaded=false;
-   }
-   if(state.page==="espace"||PROTECTED_PAGES.has(state.page))render();
-  });
-  return supabaseClient;
+  try{
+   const cfg=window.FIBRO_CONFIG||{};
+   if(!cfg.SUPABASE_URL||cfg.SUPABASE_URL.includes("TON-PROJET")){throw new Error("config-missing")}
+   await withTimeout(
+    loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.106.0/dist/umd/supabase.js"),
+    8000,
+    "network-timeout"
+   );
+   supabaseClient=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_PUBLISHABLE_KEY);
+   supabaseClient.auth.onAuthStateChange(async(_evt,session)=>{
+    state.auth.user=session?.user||null;
+    if(state.auth.user){
+     await refreshCurrentUserRole().catch(()=>{});
+     await loadDocumentTemplates().catch(()=>{});
+     if(isAdmin()) await loadUsersList().catch(()=>{});
+    }else{
+     state.admin.isAdmin=false;
+     state.admin.users=[];
+     state.admin.usersLoaded=false;
+     state.templates=DEFAULT_DOC_TEMPLATES.slice();
+     state.templatesLoaded=false;
+    }
+    if(state.page==="espace"||PROTECTED_PAGES.has(state.page))render();
+   });
+   return supabaseClient;
+  }finally{
+   supabaseLoading=null;
+  }
  })();
  return supabaseLoading;
 }
@@ -128,12 +148,16 @@ function normalizeReasons(raw){
 async function loadDocumentTemplates(force=false){
  if(state.templatesLoaded && !force) return state.templates;
  try{
-  const client=await ensureSupabase();
-  const {data,error}=await client
-   .from("document_templates")
-   .select("id,title,description,reason_label,details_label,reasons,sort_order")
-   .order("sort_order",{ascending:true})
-   .order("created_at",{ascending:true});
+  const client=await withTimeout(ensureSupabase(),8000,"network-timeout");
+  const {data,error}=await withTimeout(
+   client
+    .from("document_templates")
+    .select("id,title,description,reason_label,details_label,reasons,sort_order")
+    .order("sort_order",{ascending:true})
+    .order("created_at",{ascending:true}),
+   6000,
+   "network-timeout"
+  );
   if(error) throw error;
   if(Array.isArray(data) && data.length){
    state.templates=data.map((row,idx)=>({
@@ -158,6 +182,7 @@ async function loadDocumentTemplates(force=false){
 
 function authErrorFr(err){
  const m=(err&&err.message)||"";
+ if(/network-timeout/.test(m))return "La connexion au service a pris trop de temps. Vérifiez votre réseau ou réessayez.";
  if(/Invalid login credentials/i.test(m))return "E-mail ou mot de passe incorrect.";
  if(/User already registered/i.test(m))return "Un compte existe déjà avec cet e-mail.";
  if(/Password should be at least/i.test(m))return "Le mot de passe doit faire au moins 6 caractères.";
@@ -170,20 +195,21 @@ function authErrorFr(err){
 async function initEspace(){
  state.auth.error=null;
  try{
-  const client=await ensureSupabase();
-  const {data}=await client.auth.getSession();
+  const client=await withTimeout(ensureSupabase(),8000,"network-timeout");
+  const {data,error}=await withTimeout(client.auth.getSession(),8000,"network-timeout");
+  if(error) throw error;
   state.auth.user=data?.session?.user||null;
-  state.auth.status="ready";
   if(state.auth.user){
-   await refreshCurrentUserRole();
-   await loadDocumentTemplates();
-   if(isAdmin()) await loadUsersList();
+   await refreshCurrentUserRole().catch(()=>{});
+   await loadDocumentTemplates().catch(()=>{});
+   if(isAdmin()) await loadUsersList().catch(()=>{});
   }
  }catch(e){
-  state.auth.status="error";
   state.auth.error=authErrorFr(e);
+ }finally{
+  state.auth.status="ready";
+  if(state.page==="espace"||PROTECTED_PAGES.has(state.page))render();
  }
- if(state.page==="espace"||PROTECTED_PAGES.has(state.page))render();
 }
 
 function renderLockedSection(sectionTitle){
@@ -262,7 +288,8 @@ const safety = [
  ["Fin d'intervention","Retirer les déchets et chutes de fibre dans un contenant adapté, remettre les protections et laisser la zone propre et sécurisée."]
 ];
 
-function escHtml(v){return String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;")}function setTheme(t){state.theme=t;document.documentElement.dataset.theme=t;localStorage.setItem("fa-theme",t);$("#themeBtn").textContent=t==="dark"?"☀":"☾";$("#themeBtn").setAttribute("aria-label",t==="dark"?"Passer au thème clair":"Passer au thème sombre");const meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.setAttribute("content",t==="dark"?"#101923":"#172b42");}
+function escHtml(v){return String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;")}
+function setTheme(t){state.theme=t;document.documentElement.dataset.theme=t;localStorage.setItem("fa-theme",t);$("#themeBtn").textContent=t==="dark"?"☀":"☾";$("#themeBtn").setAttribute("aria-label",t==="dark"?"Passer au thème clair":"Passer au thème sombre");const meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.setAttribute("content",t==="dark"?"#101923":"#172b42");}
 function navHtml(cls=""){return nav.map(([id,ico,label])=>`<button class="nav-btn ${state.page===id?"active":""}" data-page="${id}"><span class="nav-ico">${ico}</span>${label}</button>`).join("")}
 function renderNav(){$("#sideNav").innerHTML=navHtml()+`<div class="sidebar-note">Version de démonstration V1<br>Contenus techniques à valider selon les procédures applicables.</div>`;$("#mobileNav").innerHTML=nav.map(([id,ico,label])=>`<button data-page="${id}" class="${state.page===id?"active":""}" aria-current="${state.page===id?"page":"false"}"><span>${ico}</span>${label}</button>`).join("");$$("[data-page]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.page)));}
 function go(page){state.page=page;state.diag=null;renderNav();render();if(page==="documents")loadDocumentTemplates();if((page==="espace"||PROTECTED_PAGES.has(page))&&state.auth.status==="idle"){state.auth.status="loading";render();initEspace();}}
@@ -345,9 +372,7 @@ function renderAdminPanel(){
   <div class="field"><label>Courte description</label><input id="admDesc" type="text" value="${escHtml(editing?.description||"")}" placeholder="Résumé affiché sur la carte"></div>
   <div class="field"><label>Libellé de la liste déroulante</label><input id="admReasonLabel" type="text" value="${escHtml(editing?.reason_label||"Motif")}" placeholder="Ex. : Motif du refus"></div>
   <div class="field"><label>Libellé du champ principal</label><input id="admDetailsLabel" type="text" value="${escHtml(editing?.details_label||"Description et observations")}" placeholder="Ex. : Commentaires et circonstances"></div>
-  <div class="field"><label>Choix de la liste déroulante (1 par ligne)</label><textarea id="admReasons" placeholder="Option 1
-Option 2
-Autre">${escHtml(reasonsText)}</textarea></div>
+  <div class="field"><label>Choix de la liste déroulante (1 par ligne)</label><textarea id="admReasons" placeholder="Option 1&#10;Option 2&#10;Autre">${escHtml(reasonsText)}</textarea></div>
  </div>
  <div class="row" style="margin-top:6px">
   <button class="btn primary" id="admSaveBtn">${escHtml(saveLabel)}</button>
@@ -369,7 +394,7 @@ Autre">${escHtml(reasonsText)}</textarea></div>
 function renderEspace(){
  const a=state.auth;
  if(a.status==="loading"||a.status==="idle")return `${header("Mon espace","Mon espace","Chargement…")}<div class="panel"><p class="muted">Connexion au service en cours…</p></div>`;
- if(a.status==="error"&&!a.user)return `${header("Mon espace","Mon espace","Le compte n'est pas disponible pour le moment.")}<div class="panel"><div class="callout">${a.error}</div><button class="btn" id="espaceRetry" style="margin-top:12px">Réessayer</button></div>`;
+ if(a.status==="error"&&!a.user)return `${header("Mon espace","Mon espace","Le compte n'est pas disponible pour le moment.")}<div class="panel"><div class="callout">${escHtml(a.error)}</div><button class="btn" id="espaceRetry" style="margin-top:12px">Réessayer</button></div>`;
  if(a.user){
   return `${header("Mon espace","Bonjour","Votre compte FiBro.")}<div class="panel"><div class="row between"><div><b>${escHtml(a.user.email)}</b><div class="muted" style="font-size:12px;margin-top:3px">${isAdmin()?"Connecté • Administrateur":"Connecté"}</div></div><button class="btn" id="logoutBtn">Se déconnecter</button></div></div>
 <div class="grid three">
@@ -386,8 +411,8 @@ ${!isForgot?`<div class="row" style="margin-bottom:16px">
  <button class="btn ${!isSignup?"primary":"subtle"}" id="tabLogin" style="flex:1">Connexion</button>
  <button class="btn ${isSignup?"primary":"subtle"}" id="tabSignup" style="flex:1">Créer un compte</button>
 </div>`:`<div class="row between" style="margin-bottom:10px"><b>Réinitialiser le mot de passe</b><button class="btn subtle" id="backLogin">← Retour</button></div>`}
-${a.error?`<div class="callout" style="margin-bottom:14px">${a.error}</div>`:""}
-${a.notice?`<div class="callout" style="border-color:color-mix(in srgb,var(--good) 40%,var(--line));margin-bottom:14px">${a.notice}</div>`:""}
+${a.error?`<div class="callout" style="margin-bottom:14px">${escHtml(a.error)}</div>`:""}
+${a.notice?`<div class="callout" style="border-color:color-mix(in srgb,var(--good) 40%,var(--line));margin-bottom:14px">${escHtml(a.notice)}</div>`:""}
 <div class="field"><label>Adresse e-mail</label><input id="authEmail" type="email" autocomplete="email" placeholder="vous@exemple.fr"></div>
 ${!isForgot?`<div class="field"><label>Mot de passe</label><input id="authPassword" type="password" autocomplete="${isSignup?"new-password":"current-password"}" placeholder="6 caractères minimum"></div>`:""}
 <button class="btn primary" id="authSubmit" style="width:100%;margin-top:4px">${isForgot?"Envoyer le lien":isSignup?"Créer mon compte":"Se connecter"}</button>
@@ -433,7 +458,7 @@ function bindPage(){
   if(state.auth.view!=="forgot"&&(!password||password.length<6)){state.auth.error="Le mot de passe doit faire au moins 6 caractères.";render();return}
   btn.disabled=true;btn.textContent="Veuillez patienter…";
   try{
-   const client=await ensureSupabase();
+   const client=await withTimeout(ensureSupabase(),8000,"network-timeout");
    if(state.auth.view==="signup"){
     const {error}=await client.auth.signUp({
      email,
@@ -450,15 +475,14 @@ function bindPage(){
     const {data,error}=await client.auth.signInWithPassword({email,password});
     if(error)throw error;
     state.auth.user=data.user;state.auth.error=null;state.auth.notice=null;
-    await refreshCurrentUserRole();
-    await loadDocumentTemplates(true);
-    if(isAdmin()) await loadUsersList(true);
+    await refreshCurrentUserRole().catch(()=>{});
+    await loadDocumentTemplates(true).catch(()=>{});
+    if(isAdmin()) await loadUsersList(true).catch(()=>{});
    }
   }catch(err){state.auth.error=authErrorFr(err)}
   render();
  });
 
- // --- Gestion des utilisateurs (Admin) ---
  $("#usersReloadBtn")?.addEventListener("click",async()=>{
   await loadUsersList(true);
   render();
@@ -475,7 +499,7 @@ function bindPage(){
   btn.disabled=true;
   state.admin.userError=null;
   try{
-   const client=await ensureSupabase();
+   const client=await withTimeout(ensureSupabase(),8000,"network-timeout");
    const {error}=await client.from("profiles").update({is_admin:nextAdmin}).eq("id",targetId);
    if(error) throw error;
    await loadUsersList(true);
@@ -485,7 +509,6 @@ function bindPage(){
   render();
  }));
 
- // --- Gestion des modèles de documents (Admin) ---
  $("#adminReloadBtn")?.addEventListener("click",async()=>{
   state.admin.error=null;
   await loadDocumentTemplates(true);
@@ -506,7 +529,7 @@ function bindPage(){
   if(!confirm("Supprimer ce modèle de document ?")) return;
   state.admin.error=null;state.admin.status=null;
   try{
-   const client=await ensureSupabase();
+   const client=await withTimeout(ensureSupabase(),8000,"network-timeout");
    const {error}=await client.from("document_templates").delete().eq("id",btn.dataset.admDel);
    if(error) throw error;
    if(String(state.admin.editingId)===String(btn.dataset.admDel)) state.admin.editingId=null;
@@ -528,7 +551,7 @@ function bindPage(){
   const btn=e.currentTarget;btn.disabled=true;
   state.admin.error=null;state.admin.status=null;
   try{
-   const client=await ensureSupabase();
+   const client=await withTimeout(ensureSupabase(),8000,"network-timeout");
    const payload={title,description,reason_label,details_label,reasons,sort_order};
    if(state.admin.editingId){
     const {error}=await client.from("document_templates").update(payload).eq("id",state.admin.editingId);
