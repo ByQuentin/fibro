@@ -1,0 +1,19 @@
+{
+  "name": "Fiber Assist — Assistant technicien fibre",
+  "short_name": "Fiber Assist",
+  "description": "Outils, diagnostic, documentation et documents pour techniciens fibre optique.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f3f6fa",
+  "theme_color": "#172b42",
+  "lang": "fr",
+  "icons": [
+    {
+      "src": "assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
