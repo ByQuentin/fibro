@@ -5,7 +5,7 @@ const state = {
   theme: localStorage.getItem("fa-theme") || "light",
   user: null,
   isAdmin: false,
-  activeModule: "templates",
+  openedModule: null, // null = écran des grosses cases ; "templates" | "diagnostics" | "users" = module ouvert
   tplFormOpen: false,
   diagFormOpen: false,
   profiles: [],
@@ -196,26 +196,49 @@ async function loadAllAdminData() {
   render();
 }
 
-function renderModuleBar() {
-  const modules = [
-    ["templates", "Modèles de fiches", `${state.templates.length} modèle(s)`],
-    ["diagnostics", "Diagnostics", `${state.diagnostics.length} parcours`],
-    ["users", "Utilisateurs", `${state.profiles.length} compte(s)`]
+function renderBigBoxes() {
+  const cards = [
+    {
+      id: "templates",
+      ico: "▧",
+      title: "Modèles de documents",
+      desc: "Créer, modifier ou supprimer les fiches de terrain.",
+      meta: `${state.templates.length} modèle(s)`
+    },
+    {
+      id: "diagnostics",
+      ico: "◎",
+      title: "Diagnostics",
+      desc: "Créer, modifier ou supprimer les parcours de diagnostic.",
+      meta: `${state.diagnostics.length} diagnostic(s)`
+    },
+    {
+      id: "users",
+      ico: "◐",
+      title: "Utilisateurs",
+      desc: "Consulter les comptes inscrits et leurs rôles.",
+      meta: `${state.profiles.length} compte(s)`
+    }
   ];
+
   return (
-    '<div class="module-bar">' +
-    modules
+    '<div class="big-grid">' +
+    cards
       .map(
-        ([id, title, sub]) =>
-          `<button class="module-btn ${state.activeModule === id ? "active" : ""}" data-module="${id}" type="button">` +
-          `<b>${title}</b><small>${sub}</small></button>`
+        (c) =>
+          `<button class="big-card" data-open-module="${c.id}" type="button">` +
+          `<div><div class="big-card-ico">${c.ico}</div>` +
+          `<h3 class="big-card-title" style="margin-top:14px">${c.title}</h3>` +
+          `<p class="big-card-desc">${c.desc}</p></div>` +
+          `<div class="big-card-foot"><span>${c.meta}</span><span>Ouvrir →</span></div>` +
+          "</button>"
       )
       .join("") +
     "</div>"
   );
 }
 
-function renderTemplatesModule() {
+function renderTemplatesWorkspace() {
   const editingTpl = state.templates.find((t) => String(t.id) === String(state.editingTemplateId)) || null;
   const showForm = state.tplFormOpen || Boolean(editingTpl);
   const reasonsText = editingTpl ? normalizeReasons(editingTpl.reasons).join("\n") : "";
@@ -240,11 +263,14 @@ Autre">${escHtml(reasonsText)}</textarea></div>` +
     : "";
 
   return (
-    '<div class="panel" style="margin-top:16px">' +
-    '<div class="row between">' +
-    '<div><span class="tag">Module actif • Modèles</span><h3 style="margin:8px 0 4px">Modèles de documents</h3><p class="muted" style="margin:0">Créez, modifiez ou supprimez les fiches disponibles dans la rubrique Documents.</p></div>' +
+    '<div class="panel">' +
+    '<div class="row between" style="margin-bottom:14px">' +
+    '<button class="btn subtle" id="backToBoxesBtn" type="button">← Retour aux cases</button>' +
     `<button class="btn primary" id="openTplFormBtn" type="button">${showForm ? "Formulaire ouvert" : "+ Nouveau modèle"}</button>` +
     "</div>" +
+    '<span class="tag">Modèles de documents</span>' +
+    '<h3 style="margin:8px 0 4px">Gestion des modèles</h3>' +
+    '<p class="muted" style="margin:0">Ajoutez, modifiez ou supprimez les modèles disponibles dans la rubrique Documents.</p>' +
     formHtml +
     (state.templates.length
       ? state.templates
@@ -263,7 +289,7 @@ Autre">${escHtml(reasonsText)}</textarea></div>` +
   );
 }
 
-function renderDiagnosticsModule() {
+function renderDiagnosticsWorkspace() {
   const editingDiag = state.diagnostics.find((d) => String(d.id) === String(state.editingDiagId)) || null;
   const showForm = state.diagFormOpen || Boolean(editingDiag);
   const adviceText = editingDiag && Array.isArray(editingDiag.advice) ? editingDiag.advice.join("\n") : "";
@@ -297,11 +323,14 @@ Contrôler le rayon de courbure">${escHtml(adviceText)}</textarea></div>` +
     : "";
 
   return (
-    '<div class="panel" style="margin-top:16px">' +
-    '<div class="row between">' +
-    '<div><span class="tag">Module actif • Diagnostics</span><h3 style="margin:8px 0 4px">Parcours de diagnostic</h3><p class="muted" style="margin:0">Créez, modifiez ou supprimez les diagnostics guidés.</p></div>' +
+    '<div class="panel">' +
+    '<div class="row between" style="margin-bottom:14px">' +
+    '<button class="btn subtle" id="backToBoxesBtn" type="button">← Retour aux cases</button>' +
     `<button class="btn primary" id="openDiagFormBtn" type="button">${showForm ? "Formulaire ouvert" : "+ Nouveau diagnostic"}</button>` +
     "</div>" +
+    '<span class="tag">Diagnostics</span>' +
+    '<h3 style="margin:8px 0 4px">Gestion des diagnostics</h3>' +
+    '<p class="muted" style="margin:0">Créez, modifiez ou supprimez les parcours de diagnostic.</p>' +
     formHtml +
     (state.diagnostics.length
       ? state.diagnostics
@@ -317,15 +346,19 @@ Contrôler le rayon de courbure">${escHtml(adviceText)}</textarea></div>` +
             );
           })
           .join("")
-      : '<p class="muted" style="margin-top:14px">Aucun diagnostic enregistré pour le moment. Cliquez sur <b>+ Nouveau diagnostic</b> pour en créer un.</p>') +
+      : '<p class="muted" style="margin-top:14px">Aucun diagnostic enregistré. Cliquez sur <b>+ Nouveau diagnostic</b> pour en créer un.</p>') +
     "</div>"
   );
 }
 
-function renderUsersModule() {
+function renderUsersWorkspace() {
   return (
-    '<div class="panel" style="margin-top:16px">' +
-    '<span class="tag">Module actif • Utilisateurs</span><h3 style="margin:8px 0 4px">Comptes inscrits</h3>' +
+    '<div class="panel">' +
+    '<div class="row between" style="margin-bottom:14px">' +
+    '<button class="btn subtle" id="backToBoxesBtn" type="button">← Retour aux cases</button>' +
+    "</div>" +
+    '<span class="tag">Utilisateurs</span>' +
+    '<h3 style="margin:8px 0 4px">Comptes inscrits</h3>' +
     '<p class="muted" style="margin:0 0 10px">Liste des profils enregistrés dans l\'application.</p>' +
     (state.profiles.length
       ? state.profiles
@@ -342,10 +375,11 @@ function renderUsersModule() {
   );
 }
 
-function renderActiveModule() {
-  if (state.activeModule === "diagnostics") return renderDiagnosticsModule();
-  if (state.activeModule === "users") return renderUsersModule();
-  return renderTemplatesModule();
+function renderOpenedWorkspace() {
+  if (state.openedModule === "templates") return renderTemplatesWorkspace();
+  if (state.openedModule === "diagnostics") return renderDiagnosticsWorkspace();
+  if (state.openedModule === "users") return renderUsersWorkspace();
+  return renderBigBoxes();
 }
 
 function render() {
@@ -354,7 +388,7 @@ function render() {
 
   if (!state.user) {
     view.innerHTML =
-      '<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">Administration</div><h2>Connexion administrateur</h2><p>Connectez-vous avec un compte administrateur pour ouvrir les modules.</p></div></div>' +
+      '<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">Administration</div><h2>Connexion administrateur</h2><p>Connectez-vous avec un compte administrateur pour accéder à l\'espace de gestion.</p></div></div>' +
       '<div class="panel">' +
       (state.message ? `<div class="callout" style="margin-bottom:14px">${escHtml(state.message)}</div>` : "") +
       '<div class="field"><label>Adresse e-mail</label><input id="admEmail" type="email" autocomplete="email" placeholder="admin@exemple.fr"></div>' +
@@ -405,28 +439,42 @@ function render() {
   }
 
   view.innerHTML =
-    '<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">Administration</div><h2>Tableau de gestion FiBro</h2><p>Cliquez sur un module pour l\'ouvrir.</p></div></div>' +
-    '<div class="panel"><div class="row between">' +
+    '<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">Administration</div><h2>Tableau de bord FiBro</h2><p>' +
+    (state.openedModule ? "Espace de travail du module sélectionné." : "Choisissez une grande case pour ouvrir le module.") +
+    '</p></div></div>' +
+    '<div class="panel" style="margin-bottom:16px"><div class="row between">' +
     `<div><b>${escHtml(state.user.email)}</b><div class="muted" style="font-size:12px">Administrateur connecté</div></div>` +
     '<button class="btn" id="admLogoutBtn" type="button">Se déconnecter</button>' +
-    "</div>" +
-    renderModuleBar() +
-    "</div>" +
+    "</div></div>" +
     (state.message
-      ? `<div class="callout" style="margin-top:14px">${escHtml(state.message)}</div>`
+      ? `<div class="callout" style="margin-bottom:16px">${escHtml(state.message)}</div>`
       : "") +
-    renderActiveModule();
+    renderOpenedWorkspace();
 
   bindAdminEvents();
 }
 
 function bindAdminEvents() {
-  document.querySelectorAll("[data-module]").forEach((btn) => {
+  document.querySelectorAll("[data-open-module]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.activeModule = btn.dataset.module;
+      state.openedModule = btn.dataset.openModule;
+      state.tplFormOpen = false;
+      state.diagFormOpen = false;
+      state.editingTemplateId = null;
+      state.editingDiagId = null;
       state.message = null;
       render();
     });
+  });
+
+  $("#backToBoxesBtn")?.addEventListener("click", () => {
+    state.openedModule = null;
+    state.tplFormOpen = false;
+    state.diagFormOpen = false;
+    state.editingTemplateId = null;
+    state.editingDiagId = null;
+    state.message = null;
+    render();
   });
 
   $("#admLogoutBtn")?.addEventListener("click", async () => {
@@ -434,6 +482,7 @@ function bindAdminEvents() {
     await client?.auth.signOut();
     state.user = null;
     state.isAdmin = false;
+    state.openedModule = null;
     state.message = null;
     render();
   });
