@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#172b42">
+  <title>FiBro — Mentions légales et CGU</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app">
+    <main class="main" style="max-width:980px;margin:0 auto;padding:24px 16px 48px">
+      <div class="row between" style="margin-bottom:18px;gap:12px;flex-wrap:wrap">
+        <div>
+          <div class="eyebrow" style="color:var(--brand)">Informations légales</div>
+          <h1 style="margin:4px 0 0">Mentions légales, CGU et Confidentialité</h1>
+        </div>
+        <div class="row" style="gap:8px">
+          <button class="btn subtle" id="legalThemeBtn" type="button">☾</button>
+          <a class="btn" href="./index.html">← Retour à FiBro</a>
+        </div>
+      </div>
+
+      <div class="panel">
+        <span class="tag">01 • Éditeur et hébergement</span>
+        <h2 style="margin:10px 0 6px">Mentions légales</h2>
+        <p class="muted">Éditeur de l'application : <b>Quentin [Nom à compléter]</b> — Contact : <a href="mailto:quentin.chd03@gmail.com">quentin.chd03@gmail.com</a> — Adresse : <b>[Adresse ou ville à compléter]</b>.</p>
+        <p class="muted">Hébergement : application web statique hébergée sur <b>GitHub Pages (GitHub, Inc., 88 Colin P. Kelly Jr. St, San Francisco, CA 94107, États-Unis)</b>, avec services d'authentification et de base de données gérés via <b>Supabase</b> selon la configuration active du projet.</p>
+      </div>
+
+      <div class="panel" style="margin-top:16px">
+        <span class="tag">02 • Utilisation du service</span>
+        <h2 style="margin:10px 0 6px">Conditions Générales d'Utilisation (CGU)</h2>
+        <p class="muted">FiBro met à disposition des outils d'aide au diagnostic, de calculs optiques, de documentation FTTH et des modèles de fiches d'intervention.</p>
+        <p class="muted">L'utilisateur s'engage à utiliser l'application de manière loyale, à ne pas tenter de compromettre la sécurité ou la disponibilité du service et à renseigner des informations exactes lors de la création ou de l'utilisation de son compte.</p>
+        <p class="muted">Le service est fourni en l'état, sans garantie d'absence d'interruption, d'erreur ou d'indisponibilité temporaire liée au réseau ou aux prestataires techniques.</p>
+      </div>
+
+      <div class="panel" style="margin-top:16px">
+        <span class="tag">03 • Données personnelles et stockage local</span>
+        <h2 style="margin:10px 0 6px">Politique de confidentialité</h2>
+        <p class="muted">Les données de compte (notamment l'adresse e-mail et l'identifiant utilisateur) sont traitées pour permettre l'authentification, l'accès aux rubriques réservées et la gestion des droits.</p>
+        <p class="muted">L'application utilise le stockage local du navigateur (<code>localStorage</code> et cache du service worker) pour mémoriser vos préférences d'affichage (comme le thème) et accélérer le chargement des ressources.</p>
+        <p class="muted">Vous disposez d'un droit d'accès, de rectification et de suppression de vos données personnelles. Pour toute demande, écrivez à <a href="mailto:quentin.chd03@gmail.com">quentin.chd03@gmail.com</a>.</p>
+      </div>
+
+      <div class="panel" style="margin-top:16px">
+        <span class="tag">04 • Terrain et sécurité</span>
+        <h2 style="margin:10px 0 6px">Avertissement technique et sécurité</h2>
+        <div class="callout" style="margin:8px 0 12px">FiBro est un outil d'aide et de référence. Il ne remplace en aucun cas les consignes de l'employeur, les procédures de l'opérateur ou du gestionnaire d'infrastructure, les habilitations obligatoires ni l'évaluation des risques sur site.</div>
+        <p class="muted" style="margin:0">Respectez toujours les règles de sécurité (sécurité optique/laser, travaux en hauteur, accès aux chambres et ouvrages, balisage et circulation) et vérifiez vos mesures et documents avant toute utilisation officielle.</p>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (() => {
+      const key = "fa-theme";
+      const btn = document.getElementById("legalThemeBtn");
+      const apply = (theme) => {
+        document.documentElement.dataset.theme = theme;
+        localStorage.setItem(key, theme);
+        if (btn) {
+          btn.textContent = theme === "dark" ? "☀" : "☾";
+          btn.setAttribute("aria-label", theme === "dark" ? "Passer au thème clair" : "Passer au thème sombre");
+        }
+      };
+      apply(localStorage.getItem(key) || "light");
+      btn?.addEventListener("click", () => {
+        apply(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+      });
+    })();
+  </script>
+</body>
+</html>

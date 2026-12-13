@@ -1,8 +1,9 @@
-const CACHE = "fibro-v7";
+const CACHE = "fibro-v8";
 const ASSETS = [
   "./",
   "./index.html",
   "./admin.html",
+  "./legal.html",
   "./styles.css",
   "./app.js",
   "./admin.js",
