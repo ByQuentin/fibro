@@ -20,7 +20,7 @@ const state = {
  docSearch:"",
  templates:DEFAULT_DOC_TEMPLATES.slice(),
  templatesLoaded:false,
- admin:{editingId:null,status:null,error:null},
+ admin:{editingId:null,status:null,error:null,isAdmin:false,users:[],usersLoaded:false,userError:null},
  auth:{status:"idle",view:"login",user:null,error:null,notice:null}
 };
 
@@ -38,6 +38,53 @@ function loadScriptOnce(src){
  });
 }
 
+function isFallbackAdmin(user){
+ return Boolean(user && user.email && ADMIN_EMAIL && user.email.toLowerCase()===ADMIN_EMAIL.toLowerCase());
+}
+
+function isAdmin(){
+ return Boolean(state.admin.isAdmin || isFallbackAdmin(state.auth.user));
+}
+
+async function refreshCurrentUserRole(){
+ const u=state.auth.user;
+ if(!u){
+  state.admin.isAdmin=false;
+  state.admin.users=[];
+  state.admin.usersLoaded=false;
+  return false;
+ }
+ state.admin.isAdmin=isFallbackAdmin(u);
+ try{
+  const client=await ensureSupabase();
+  const {data,error}=await client.from("profiles").select("is_admin").eq("id",u.id).maybeSingle();
+  if(!error && data){
+   state.admin.isAdmin=Boolean(data.is_admin || isFallbackAdmin(u));
+  }
+ }catch(_){}
+ return isAdmin();
+}
+
+async function loadUsersList(force=false){
+ if(!isAdmin()){state.admin.users=[];state.admin.usersLoaded=false;return []}
+ if(state.admin.usersLoaded && !force) return state.admin.users;
+ state.admin.userError=null;
+ try{
+  const client=await ensureSupabase();
+  const {data,error}=await client
+   .from("profiles")
+   .select("id,email,is_admin,created_at")
+   .order("created_at",{ascending:true});
+  if(error) throw error;
+  state.admin.users=Array.isArray(data)?data:[];
+  state.admin.usersLoaded=true;
+ }catch(err){
+  state.admin.userError=err.message||"Impossible de charger les utilisateurs.";
+ }
+ if(state.page==="espace") render();
+ return state.admin.users;
+}
+
 async function ensureSupabase(){
  if(supabaseClient) return supabaseClient;
  if(supabaseLoading) return supabaseLoading;
@@ -46,18 +93,24 @@ async function ensureSupabase(){
   if(!cfg.SUPABASE_URL||cfg.SUPABASE_URL.includes("TON-PROJET")){throw new Error("config-missing")}
   await loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.106.0/dist/umd/supabase.js");
   supabaseClient=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_PUBLISHABLE_KEY);
-  supabaseClient.auth.onAuthStateChange((_evt,session)=>{
+  supabaseClient.auth.onAuthStateChange(async(_evt,session)=>{
    state.auth.user=session?.user||null;
-   if(state.auth.user){loadDocumentTemplates()}else{state.templates=DEFAULT_DOC_TEMPLATES.slice();state.templatesLoaded=false}
+   if(state.auth.user){
+    await refreshCurrentUserRole();
+    await loadDocumentTemplates();
+    if(isAdmin()) await loadUsersList();
+   }else{
+    state.admin.isAdmin=false;
+    state.admin.users=[];
+    state.admin.usersLoaded=false;
+    state.templates=DEFAULT_DOC_TEMPLATES.slice();
+    state.templatesLoaded=false;
+   }
    if(state.page==="espace"||PROTECTED_PAGES.has(state.page))render();
   });
   return supabaseClient;
  })();
  return supabaseLoading;
-}
-
-function isAdmin(){
- return Boolean(state.auth.user && state.auth.user.email && ADMIN_EMAIL && state.auth.user.email.toLowerCase()===ADMIN_EMAIL.toLowerCase());
 }
 
 function normalizeReasons(raw){
@@ -121,7 +174,11 @@ async function initEspace(){
   const {data}=await client.auth.getSession();
   state.auth.user=data?.session?.user||null;
   state.auth.status="ready";
-  if(state.auth.user) await loadDocumentTemplates();
+  if(state.auth.user){
+   await refreshCurrentUserRole();
+   await loadDocumentTemplates();
+   if(isAdmin()) await loadUsersList();
+  }
  }catch(e){
   state.auth.status="error";
   state.auth.error=authErrorFr(e);
@@ -244,12 +301,37 @@ function renderDocuments(){
 
 function renderSafety(){return `${header("Prévention","Sécurité terrain","Rappels généraux : la procédure de votre employeur et l'évaluation des risques du site restent prioritaires.")}<div class="grid">${safety.map((s,i)=>`<article class="doc-card"><span class="tag">Fiche ${String(i+1).padStart(2,"0")}</span><h3 style="margin-top:10px">${s[0]}</h3><p>${s[1]}</p><button class="btn subtle" data-safety="${i}">Ouvrir la checklist</button></article>`).join("")}</div><div id="safetyDetail"></div>`}
 
+function renderUsersAdminPanel(){
+ if(!isAdmin()) return "";
+ const currentId=state.auth.user?.id||"";
+ return `<div class="panel" style="margin-top:18px">
+ <div class="row between">
+  <div><span class="tag">Utilisateurs</span><h3 style="margin:8px 0 0">Gestion des droits administrateur</h3></div>
+  <button class="btn subtle" id="usersReloadBtn">Actualiser</button>
+ </div>
+ <p class="muted" style="margin-top:6px">Consultez les comptes inscrits et accordez ou retirez le statut administrateur.</p>
+ ${state.admin.userError?`<div class="callout" style="margin-bottom:12px">${escHtml(state.admin.userError)}</div>`:""}
+ ${state.admin.users.length ? state.admin.users.map(u=>{
+  const isSelf=String(u.id)===String(currentId);
+  const badge=u.is_admin ? `<span class="tag" style="color:var(--good)">Administrateur</span>` : `<span class="tag">Utilisateur</span>`;
+  return `<div class="check" style="justify-content:space-between;align-items:center;gap:12px">
+   <div>
+    <b>${escHtml(u.email||"Sans e-mail")}</b>
+    <div class="row" style="margin-top:4px;gap:6px">${badge}${isSelf?`<span class="tag">Vous</span>`:""}</div>
+   </div>
+   <button class="btn ${u.is_admin?"subtle":"primary"}" data-toggle-admin="${escHtml(u.id)}" data-next-admin="${u.is_admin?"0":"1"}" ${isSelf&&u.is_admin?`title="Vous ne pouvez pas retirer vos propres droits ici"`:""}>${u.is_admin?"Retirer admin":"Passer admin"}</button>
+  </div>`;
+ }).join("") : `<p class="muted">Aucun utilisateur chargé pour le moment.</p>`}
+</div>`;
+}
+
 function renderAdminPanel(){
  if(!isAdmin()) return "";
  const editing=state.admin.editingId ? state.templates.find(t=>String(t.id)===String(state.admin.editingId)) : null;
  const reasonsText=editing ? editing.reasons.join("\n") : "";
  const saveLabel=editing ? "Enregistrer les modifications" : "Ajouter le modèle";
- return `<div class="panel" style="margin-top:18px">
+ return `${renderUsersAdminPanel()}
+<div class="panel" style="margin-top:18px">
  <div class="row between">
   <div><span class="tag">Administration</span><h3 style="margin:8px 0 0">Gérer les modèles de documents</h3></div>
   <button class="btn subtle" id="adminReloadBtn">Actualiser</button>
@@ -343,7 +425,7 @@ function bindPage(){
  $("#tabSignup")?.addEventListener("click",()=>{state.auth.view="signup";state.auth.error=null;state.auth.notice=null;render()});
  $("#forgotLink")?.addEventListener("click",()=>{state.auth.view="forgot";state.auth.error=null;state.auth.notice=null;render()});
  $("#backLogin")?.addEventListener("click",()=>{state.auth.view="login";state.auth.error=null;state.auth.notice=null;render()});
- $("#logoutBtn")?.addEventListener("click",async()=>{const client=await ensureSupabase().catch(()=>null);await client?.auth.signOut();state.auth.user=null;state.admin.editingId=null;render()});
+ $("#logoutBtn")?.addEventListener("click",async()=>{const client=await ensureSupabase().catch(()=>null);await client?.auth.signOut();state.auth.user=null;state.admin.editingId=null;state.admin.isAdmin=false;state.admin.users=[];state.admin.usersLoaded=false;render()});
 
  $("#authSubmit")?.addEventListener("click",async(e)=>{
   const btn=e.currentTarget;const email=$("#authEmail")?.value.trim();const password=$("#authPassword")?.value;
@@ -368,12 +450,42 @@ function bindPage(){
     const {data,error}=await client.auth.signInWithPassword({email,password});
     if(error)throw error;
     state.auth.user=data.user;state.auth.error=null;state.auth.notice=null;
+    await refreshCurrentUserRole();
     await loadDocumentTemplates(true);
+    if(isAdmin()) await loadUsersList(true);
    }
   }catch(err){state.auth.error=authErrorFr(err)}
   render();
  });
 
+ // --- Gestion des utilisateurs (Admin) ---
+ $("#usersReloadBtn")?.addEventListener("click",async()=>{
+  await loadUsersList(true);
+  render();
+ });
+ $$("[data-toggle-admin]").forEach(btn=>btn.addEventListener("click",async()=>{
+  if(!isAdmin()) return;
+  const targetId=btn.dataset.toggleAdmin;
+  const nextAdmin=btn.dataset.nextAdmin==="1";
+  if(String(targetId)===String(state.auth.user?.id) && !nextAdmin){
+   state.admin.userError="Vous ne pouvez pas retirer vos propres droits administrateur ici.";
+   render();
+   return;
+  }
+  btn.disabled=true;
+  state.admin.userError=null;
+  try{
+   const client=await ensureSupabase();
+   const {error}=await client.from("profiles").update({is_admin:nextAdmin}).eq("id",targetId);
+   if(error) throw error;
+   await loadUsersList(true);
+  }catch(err){
+   state.admin.userError=err.message||"Impossible de modifier le rôle.";
+  }
+  render();
+ }));
+
+ // --- Gestion des modèles de documents (Admin) ---
  $("#adminReloadBtn")?.addEventListener("click",async()=>{
   state.admin.error=null;
   await loadDocumentTemplates(true);
