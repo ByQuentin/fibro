@@ -1,9 +1,29 @@
 const $ = (s, root=document) => root.querySelector(s);
 const $$ = (s, root=document) => [...root.querySelectorAll(s)];
 const FIBRO_REDIRECT_URL = "https://byquentin.github.io/fibro/";
+const ADMIN_EMAIL = "votre-email@exemple.fr";
 const PROTECTED_PAGES = new Set(["docs", "documents"]);
-const state = {page:"home",theme:localStorage.getItem("fa-theme")||"light",diag:null,diagStep:0,diagAnswers:[],docSearch:"",
- auth:{status:"idle",view:"login",user:null,error:null,notice:null}};
+
+const DEFAULT_DOC_TEMPLATES = [
+ {id:"refusal",title:"Fiche de refus de travaux",description:"Formaliser un blocage ou un refus.",reason_label:"Motif du refus",details_label:"Commentaires et circonstances",reasons:["Infrastructure inaccessible","Fourreau obstrué","Absence de continuité","Accès ou autorisation impossible","Risque identifié","Refus du client / propriétaire","Autre"],sort_order:1},
+ {id:"failure",title:"Compte rendu d'échec",description:"Tracer une intervention non aboutie.",reason_label:"Motif de l'échec",details_label:"Constatations et actions réalisées",reasons:["Échec de raccordement","Défaut de continuité","Signal optique absent","Signal hors spécification","Accès impossible","Autre"],sort_order:2},
+ {id:"defect",title:"Signalement défaut infrastructure",description:"Décrire une anomalie réseau constatée.",reason_label:"Nature du défaut",details_label:"Localisation et description détaillée",reasons:["Câble endommagé","Boîtier détérioré","Chambre / regard dégradé","PBO inaccessible","Défaut de cheminement","Autre"],sort_order:3},
+ {id:"work",title:"Compte rendu de travaux",description:"Conserver les éléments essentiels d'une intervention.",reason_label:"Nature des travaux",details_label:"Travaux réalisés et observations",reasons:["Raccordement client","Reprise de connectique","Remise en conformité","Contrôle / mesure","Autre"],sort_order:4}
+];
+
+const state = {
+ page:"home",
+ theme:localStorage.getItem("fa-theme")||"light",
+ diag:null,
+ diagStep:0,
+ diagAnswers:[],
+ docSearch:"",
+ templates:DEFAULT_DOC_TEMPLATES.slice(),
+ templatesLoaded:false,
+ admin:{editingId:null,status:null,error:null},
+ auth:{status:"idle",view:"login",user:null,error:null,notice:null}
+};
+
 const nav = [
  ["home","⌂","Accueil"],["diagnostic","◎","Diagnostic"],["tools","▦","Outils"],["docs","▤","Documentation"],["documents","▧","Documents"],["safety","＋","Sécurité"],["espace","◐","Mon espace"]
 ];
@@ -11,12 +31,14 @@ const nav = [
 // --- Authentification Supabase (chargée seulement à l'usage) ---
 let supabaseClient = null;
 let supabaseLoading = null;
+
 function loadScriptOnce(src){
  return new Promise((resolve,reject)=>{
   if(document.querySelector(`script[src="${src}"]`)){resolve();return}
   const s=document.createElement("script");s.src=src;s.onload=resolve;s.onerror=()=>reject(new Error("Chargement impossible"));document.head.appendChild(s);
  });
 }
+
 async function ensureSupabase(){
  if(supabaseClient) return supabaseClient;
  if(supabaseLoading) return supabaseLoading;
@@ -25,11 +47,63 @@ async function ensureSupabase(){
   if(!cfg.SUPABASE_URL||cfg.SUPABASE_URL.includes("TON-PROJET")){throw new Error("config-missing")}
   await loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.106.0/dist/umd/supabase.js");
   supabaseClient=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_PUBLISHABLE_KEY);
-  supabaseClient.auth.onAuthStateChange((_evt,session)=>{state.auth.user=session?.user||null;if(state.page==="espace"||PROTECTED_PAGES.has(state.page))render()});
+  supabaseClient.auth.onAuthStateChange((_evt,session)=>{
+   state.auth.user=session?.user||null;
+   if(state.auth.user){loadDocumentTemplates()}else{state.templates=DEFAULT_DOC_TEMPLATES.slice();state.templatesLoaded=false}
+   if(state.page==="espace"||PROTECTED_PAGES.has(state.page))render();
+  });
   return supabaseClient;
  })();
  return supabaseLoading;
 }
+
+function isAdmin(){
+ return Boolean(state.auth.user && state.auth.user.email && ADMIN_EMAIL && state.auth.user.email.toLowerCase()===ADMIN_EMAIL.toLowerCase());
+}
+
+function normalizeReasons(raw){
+ if(Array.isArray(raw)) return raw.map(x=>String(x).trim()).filter(Boolean);
+ if(typeof raw==="string"){
+  try{
+   const parsed=JSON.parse(raw);
+   if(Array.isArray(parsed)) return parsed.map(x=>String(x).trim()).filter(Boolean);
+  }catch(_){}
+  return raw.split(/\r?\n|,/).map(x=>x.trim()).filter(Boolean);
+ }
+ return ["Autre"];
+}
+
+async function loadDocumentTemplates(force=false){
+ if(state.templatesLoaded && !force) return state.templates;
+ try{
+  const client=await ensureSupabase();
+  const {data,error}=await client
+   .from("document_templates")
+   .select("id,title,description,reason_label,details_label,reasons,sort_order")
+   .order("sort_order",{ascending:true})
+   .order("created_at",{ascending:true});
+  if(error) throw error;
+  if(Array.isArray(data) && data.length){
+   state.templates=data.map((row,idx)=>({
+    id:row.id,
+    title:row.title||"Modèle sans titre",
+    description:row.description||"",
+    reason_label:row.reason_label||"Motif",
+    details_label:row.details_label||"Description et observations",
+    reasons:normalizeReasons(row.reasons).length?normalizeReasons(row.reasons):["Autre"],
+    sort_order:Number.isFinite(Number(row.sort_order))?Number(row.sort_order):idx+1
+   }));
+  }else if(Array.isArray(data) && data.length===0){
+   state.templates=[];
+  }
+  state.templatesLoaded=true;
+ }catch(_e){
+  if(!state.templates.length) state.templates=DEFAULT_DOC_TEMPLATES.slice();
+ }
+ if(state.page==="documents"||state.page==="espace") render();
+ return state.templates;
+}
+
 function authErrorFr(err){
  const m=(err&&err.message)||"";
  if(/Invalid login credentials/i.test(m))return "E-mail ou mot de passe incorrect.";
@@ -40,6 +114,7 @@ function authErrorFr(err){
  if(/Failed to fetch|NetworkError/i.test(m))return "Connexion impossible. Vérifiez votre réseau.";
  return m||"Une erreur est survenue.";
 }
+
 async function initEspace(){
  state.auth.error=null;
  try{
@@ -47,12 +122,14 @@ async function initEspace(){
   const {data}=await client.auth.getSession();
   state.auth.user=data?.session?.user||null;
   state.auth.status="ready";
+  if(state.auth.user) await loadDocumentTemplates();
  }catch(e){
   state.auth.status="error";
   state.auth.error=authErrorFr(e);
  }
  if(state.page==="espace"||PROTECTED_PAGES.has(state.page))render();
 }
+
 function renderLockedSection(sectionTitle){
  if(state.auth.status==="loading"){
   return `${header(sectionTitle,"Accès réservé","Vérification de votre session…")}<div class="panel"><p class="muted">Vérification de votre compte en cours…</p></div>`;
@@ -67,6 +144,7 @@ function renderLockedSection(sectionTitle){
  </div>
 </div>`;
 }
+
 const diagnoses = [
  {id:"no-signal",title:"Absence totale de signal optique",desc:"Aucune puissance détectée au point de mesure.",questions:[
   {q:"Le signal est-il absent à la PTO ?",a:["Oui, aucune puissance détectée","Non, une puissance est mesurée"]},
@@ -105,6 +183,7 @@ const diagnoses = [
   {q:"Un défaut de configuration ou d'activation a-t-il été écarté par l'opérateur ?",a:["Oui","Non","Non vérifiable"]}
  ],advice:["Confirmer la mesure optique avec la bonne longueur d'onde et la bonne référence.","Vérifier les branchements et l'état des équipements dans le périmètre autorisé.","Distinguer défaut optique et défaut de service/configuration.","Transmettre à l'opérateur les mesures et vérifications effectuées."],caution:"L'application ne remplace pas les outils de supervision ou d'activation de l'opérateur."}
 ];
+
 const docs = [
  ["Architecture FTTH","Comprendre le cheminement général du réseau, du NRO jusqu'à la PTO.","Architecture","Le réseau FTTH relie le réseau de collecte au logement via plusieurs points de distribution. Les appellations et responsabilités peuvent varier selon les opérateurs et les gestionnaires d'infrastructure.","NRO : nœud de raccordement optique. SRO/PM : point de mutualisation ou de raccordement. PBO : point de branchement optique. PTO : prise terminale optique."],
  ["NRO, PM, PBO et PTO","Repères des principaux points d'un réseau FTTH.","Architecture","Ces équipements structurent les différentes étapes de distribution de la fibre. Leur emplacement et leur organisation dépendent de l'architecture locale.","Toujours confirmer les références et la nomenclature sur les plans ou outils de l'exploitant."],
@@ -117,6 +196,7 @@ const docs = [
  ["Rayon de courbure","Prévenir les pertes et dommages mécaniques.","Câblage","Une courbure trop serrée peut augmenter les pertes et endommager durablement la fibre ou le câble.","Respecter les rayons minimum du fabricant, en distinguant câble en traction et câble installé."],
  ["Budget optique","Notions de pertes dans une liaison optique.","Mesures","Le budget optique correspond à la marge de puissance disponible entre émission et réception. Il prend en compte les pertes fibre, connecteurs, épissures et autres éléments.","Les valeurs admissibles dépendent de la technologie et des spécifications du réseau. Ne pas appliquer une valeur générique sans référence."]
 ];
+
 const safety = [
  ["Préparation de chantier","Évaluer l'environnement, les accès, la circulation, la météo et les risques avant de commencer."],
  ["Balisage et circulation","Mettre en place une signalisation adaptée à la situation, au site et aux règles applicables."],
@@ -125,11 +205,14 @@ const safety = [
  ["Sécurité optique laser","Ne jamais regarder dans une fibre ou un connecteur. Considérer toute fibre comme potentiellement active et utiliser les moyens de contrôle appropriés."],
  ["Fin d'intervention","Retirer les déchets et chutes de fibre dans un contenant adapté, remettre les protections et laisser la zone propre et sécurisée."]
 ];
+
+function escHtml(v){return String(v??"").replaceAll("&","&").replaceAll("<","<").replaceAll(">",">").replaceAll('"',""")}
 function setTheme(t){state.theme=t;document.documentElement.dataset.theme=t;localStorage.setItem("fa-theme",t);$("#themeBtn").textContent=t==="dark"?"☀":"☾";$("#themeBtn").setAttribute("aria-label",t==="dark"?"Passer au thème clair":"Passer au thème sombre");const meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.setAttribute("content",t==="dark"?"#101923":"#172b42");}
 function navHtml(cls=""){return nav.map(([id,ico,label])=>`<button class="nav-btn ${state.page===id?"active":""}" data-page="${id}"><span class="nav-ico">${ico}</span>${label}</button>`).join("")}
 function renderNav(){$("#sideNav").innerHTML=navHtml()+`<div class="sidebar-note">Version de démonstration V1<br>Contenus techniques à valider selon les procédures applicables.</div>`;$("#mobileNav").innerHTML=nav.map(([id,ico,label])=>`<button data-page="${id}" class="${state.page===id?"active":""}" aria-current="${state.page===id?"page":"false"}"><span>${ico}</span>${label}</button>`).join("");$$("[data-page]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.page)));}
-function go(page){state.page=page;state.diag=null;renderNav();render();if((page==="espace"||PROTECTED_PAGES.has(page))&&state.auth.status==="idle"){state.auth.status="loading";render();initEspace();}}
+function go(page){state.page=page;state.diag=null;renderNav();render();if(page==="documents")loadDocumentTemplates();if((page==="espace"||PROTECTED_PAGES.has(page))&&state.auth.status==="idle"){state.auth.status="loading";render();initEspace();}}
 function header(kicker,title,desc){return `<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">${kicker}</div><h2>${title}</h2><p>${desc}</p></div></div>`}
+
 function renderHome(){return `<section class="hero"><div><div class="eyebrow">TON COÉQUIPIER SUR CHAQUE INTER</div><h1>La fibre, en plus simple.</h1><p>Diagnostics guidés, outils de mesure, documentation et documents pratiques réunis dans un seul espace.</p><div class="row" style="margin-top:18px"><span class="tag">✓ Sans compte</span><span class="tag">✓ Mobile & ordinateur</span><span class="tag">✓ Essentiel hors ligne</span></div></div><div class="hero-mark">⌁</div></section>
 ${header("Accès rapide","Que souhaitez-vous faire ?","Choisissez un espace pour commencer.")}
 <div class="grid">${[
@@ -140,7 +223,9 @@ ${header("Accès rapide","Que souhaitez-vous faire ?","Choisissez un espace pour
  ["safety","＋","Consulter la sécurité","Checklists et rappels de prévention terrain."]
 ].map(([id,ic,t,d])=>`<button class="tile" data-page="${id}"><span class="tile-ico">${ic}</span><span><b>${t}</b><small>${d}</small></span></button>`).join("")}</div>
 <div class="panel" style="margin-top:18px"><div class="row between"><h3>Un outil conçu pour tous</h3><span class="tag">Indépendant des opérateurs</span></div><p class="muted" style="margin:0">FiBro ne remplace pas les applications d'intervention, les consignes de l'employeur ni les procédures du gestionnaire d'infrastructure. Il complète le quotidien du technicien.</p></div>`}
-function renderDiagnostic(){if(!state.diag)return `${header("Diagnostic guidé","Quel problème rencontrez-vous ?","Sélectionnez la situation la plus proche de votre constat.")}<div class="grid">${diagnoses.map(d=>`<button class="tile" data-diag="${d.id}"><span class="tile-ico">◎</span><span><b>${d.title}</b><small>${d.desc}</small></span></button>`).join("")}</div><div class="callout" style="margin-top:16px">Le diagnostic fournit des pistes de vérification. Il ne constitue pas une expertise certifiée et ne remplace pas les procédures de l'opérateur ou du gestionnaire de réseau.</div>`;const d=diagnoses.find(x=>x.id===state.diag);if(state.diagStep<d.questions.length){const q=d.questions[state.diagStep];return `${header("Diagnostic guidé",d.title,d.desc)}<div class="panel"><div class="row between"><span class="tag">Étape ${state.diagStep+1} / ${d.questions.length}</span><button class="btn subtle" id="diagBack">← Retour</button></div><div class="steps">${d.questions.map((_,i)=>`<span class="step-dot ${i<=state.diagStep?"done":""}"></span>`).join("")}</div><h3>${q.q}</h3>${q.a.map(a=>`<label class="choice"><input type="radio" name="diagAnswer" value="${a.replaceAll('"','&quot;')}"> ${a}</label>`).join("")}<div class="row between" style="margin-top:16px"><button class="btn" id="diagCancel">Annuler</button><button class="btn primary" id="diagNext">Continuer →</button></div></div>`}return `${header("Résultat du parcours","Pistes de vérification",d.title)}<div class="panel"><div class="tag success">Parcours terminé</div><h3 style="margin-top:12px">Vérifications recommandées</h3><ol>${d.advice.map(x=>`<li style="margin:9px 0">${x}</li>`).join("")}</ol><div class="callout">${d.caution}</div><h3 style="margin-top:18px">Vos réponses</h3>${d.questions.map((q,i)=>`<p><b>${q.q}</b><br><span class="muted">${state.diagAnswers[i]||"Non renseigné"}</span></p>`).join("")}<div class="row"><button class="btn primary" id="diagRestart">Nouveau diagnostic</button></div></div>`}
+
+function renderDiagnostic(){if(!state.diag)return `${header("Diagnostic guidé","Quel problème rencontrez-vous ?","Sélectionnez la situation la plus proche de votre constat.")}<div class="grid">${diagnoses.map(d=>`<button class="tile" data-diag="${d.id}"><span class="tile-ico">◎</span><span><b>${d.title}</b><small>${d.desc}</small></span></button>`).join("")}</div><div class="callout" style="margin-top:16px">Le diagnostic fournit des pistes de vérification. Il ne constitue pas une expertise certifiée et ne remplace pas les procédures de l'opérateur ou du gestionnaire de réseau.</div>`;const d=diagnoses.find(x=>x.id===state.diag);if(state.diagStep<d.questions.length){const q=d.questions[state.diagStep];return `${header("Diagnostic guidé",d.title,d.desc)}<div class="panel"><div class="row between"><span class="tag">Étape ${state.diagStep+1} / ${d.questions.length}</span><button class="btn subtle" id="diagBack">← Retour</button></div><div class="steps">${d.questions.map((_,i)=>`<span class="step-dot ${i<=state.diagStep?"done":""}"></span>`).join("")}</div><h3>${q.q}</h3>${q.a.map(a=>`<label class="choice"><input type="radio" name="diagAnswer" value="${escHtml(a)}"> ${a}</label>`).join("")}<div class="row between" style="margin-top:16px"><button class="btn" id="diagCancel">Annuler</button><button class="btn primary" id="diagNext">Continuer →</button></div></div>`}return `${header("Résultat du parcours","Pistes de vérification",d.title)}<div class="panel"><div class="tag success">Parcours terminé</div><h3 style="margin-top:12px">Vérifications recommandées</h3><ol>${d.advice.map(x=>`<li style="margin:9px 0">${x}</li>`).join("")}</ol><div class="callout">${d.caution}</div><h3 style="margin-top:18px">Vos réponses</h3>${d.questions.map((q,i)=>`<p><b>${q.q}</b><br><span class="muted">${state.diagAnswers[i]||"Non renseigné"}</span></p>`).join("")}<div class="row"><button class="btn primary" id="diagRestart">Nouveau diagnostic</button></div></div>`}
+
 function renderTools(){return `${header("Boîte à outils","Calculs et conversions","Calculs locaux, sans compte et sans connexion.")}<div class="grid three">
 <div class="panel"><h3>dBm vers mW</h3><div class="field"><label>Puissance (dBm)</label><input id="dbmIn" type="number" step="any" value="-20"></div><div class="result" id="dbmOut">0,01 mW</div></div>
 <div class="panel"><h3>mW vers dBm</h3><div class="field"><label>Puissance (mW)</label><input id="mwIn" type="number" min="0.000001" step="any" value="0.01"></div><div class="result" id="mwOut">-20 dBm</div></div>
@@ -149,29 +234,68 @@ function renderTools(){return `${header("Boîte à outils","Calculs et conversio
 <div class="panel"><h3>Budget optique simplifié</h3><div class="field"><label>Puissance émission (dBm)</label><input id="tx" type="number" step="any" value="3"></div><div class="field"><label>Pertes totales estimées (dB)</label><input id="losses" type="number" min="0" step="any" value="25"></div><div class="result" id="budgetOut">Réception estimée : -22 dBm</div></div>
 <div class="panel"><h3>Longueurs d'onde usuelles</h3><p class="muted">Repères indicatifs, selon technologie et architecture.</p><div class="check"><b>1310 nm</b><span class="muted">Transmission selon systèmes</span></div><div class="check"><b>1490 nm</b><span class="muted">Downstream GPON courant</span></div><div class="check"><b>1550 nm</b><span class="muted">Vidéo RF / mesure selon réseau</span></div><div class="check"><b>1577 nm</b><span class="muted">Downstream XGS-PON courant</span></div></div>
 </div><div class="panel"><h3>Code couleur — séquence courante 12 fibres</h3><div class="grid three">${["Bleu","Orange","Vert","Marron","Gris","Blanc","Rouge","Noir","Jaune","Violet","Rose","Turquoise"].map((c,i)=>`<div class="row"><span class="tag">${i+1}</span><b>${c}</b></div>`).join("")}</div><p class="muted" style="font-size:12px;margin-top:14px">Les conventions peuvent varier selon le câble et l'exploitant. Vérifiez toujours la documentation du fabricant.</p></div>`}
+
 function renderDocs(){
  if(!state.auth.user)return renderLockedSection("Documentation");
- const q=state.docSearch.toLowerCase();const list=docs.filter(d=>d.join(" ").toLowerCase().includes(q));return `${header("Base de connaissances","Documentation FTTH","Des fiches courtes pour retrouver les notions essentielles.")}<input class="search" id="docSearch" placeholder="Rechercher une notion, un équipement…" value="${state.docSearch.replaceAll('"','&quot;')}"><div class="grid">${list.map((d,i)=>`<article class="doc-card"><span class="tag">${d[2]}</span><h3 style="margin-top:10px">${d[0]}</h3><p>${d[1]}</p><button class="btn subtle" data-doc="${docs.indexOf(d)}">Lire la fiche →</button></article>`).join("")||`<div class="empty">Aucune fiche trouvée.</div>`}</div><div id="docDetail"></div><p class="muted" style="font-size:11px;margin-top:18px">Documentation introductive. Les normes, consignes et caractéristiques doivent être confirmées dans les documents applicables à votre réseau.</p>`}
+ const q=state.docSearch.toLowerCase();const list=docs.filter(d=>d.join(" ").toLowerCase().includes(q));return `${header("Base de connaissances","Documentation FTTH","Des fiches courtes pour retrouver les notions essentielles.")}<input class="search" id="docSearch" placeholder="Rechercher une notion, un équipement…" value="${escHtml(state.docSearch)}"><div class="grid">${list.map(d=>`<article class="doc-card"><span class="tag">${d[2]}</span><h3 style="margin-top:10px">${d[0]}</h3><p>${d[1]}</p><button class="btn subtle" data-doc="${docs.indexOf(d)}">Lire la fiche →</button></article>`).join("")||`<div class="empty">Aucune fiche trouvée.</div>`}</div><div id="docDetail"></div><p class="muted" style="font-size:11px;margin-top:18px">Documentation introductive. Les normes, consignes et caractéristiques doivent être confirmées dans les documents applicables à votre réseau.</p>`}
+
 function renderDocuments(){
  if(!state.auth.user)return renderLockedSection("Documents");
- return `${header("Documents","Créer une fiche","Modèles universels à compléter. Aucun envoi automatique de données.")}<div class="grid">${[
- ["refusal","Fiche de refus de travaux","Formaliser un blocage ou un refus."],
- ["failure","Compte rendu d'échec","Tracer une intervention non aboutie."],
- ["defect","Signalement défaut infrastructure","Décrire une anomalie réseau constatée."],
- ["work","Compte rendu de travaux","Conserver les éléments essentiels d'une intervention."]
-].map(([id,t,d])=>`<button class="tile" data-document="${id}"><span class="tile-ico">▧</span><span><b>${t}</b><small>${d}</small></span></button>`).join("")}</div><div id="documentForm"></div><div class="callout" style="margin-top:16px">Les fiches sont des supports génériques. Vérifiez qu'elles sont compatibles avec les exigences documentaires de votre employeur ou donneur d'ordre avant utilisation officielle.</div>`}
+ const list=state.templates.length?state.templates:DEFAULT_DOC_TEMPLATES;
+ return `${header("Documents","Créer une fiche","Modèles universels à compléter. Aucun envoi automatique de données.")}<div class="grid">${list.map((t,idx)=>`<button class="tile" data-document="${idx}"><span class="tile-ico">▧</span><span><b>${escHtml(t.title)}</b><small>${escHtml(t.description)}</small></span></button>`).join("")}</div><div id="documentForm"></div><div class="callout" style="margin-top:16px">Les fiches sont des supports génériques. Vérifiez qu'elles sont compatibles avec les exigences documentaires de votre employeur ou donneur d'ordre avant utilisation officielle.</div>`}
+
 function renderSafety(){return `${header("Prévention","Sécurité terrain","Rappels généraux : la procédure de votre employeur et l'évaluation des risques du site restent prioritaires.")}<div class="grid">${safety.map((s,i)=>`<article class="doc-card"><span class="tag">Fiche ${String(i+1).padStart(2,"0")}</span><h3 style="margin-top:10px">${s[0]}</h3><p>${s[1]}</p><button class="btn subtle" data-safety="${i}">Ouvrir la checklist</button></article>`).join("")}</div><div id="safetyDetail"></div>`}
+
+function renderAdminPanel(){
+ if(!isAdmin()) return "";
+ const editing=state.admin.editingId ? state.templates.find(t=>String(t.id)===String(state.admin.editingId)) : null;
+ const reasonsText=editing ? editing.reasons.join("\n") : "";
+ return `<div class="panel" style="margin-top:18px">
+ <div class="row between">
+  <div><span class="tag">Administration</span><h3 style="margin:8px 0 0">Gérer les modèles de documents</h3></div>
+  <button class="btn subtle" id="adminReloadBtn">Actualiser</button>
+ </div>
+ <p class="muted" style="margin-top:6px">Créez, modifiez ou supprimez les modèles disponibles dans la rubrique <b>Documents</b>.</p>
+ ${state.admin.error?`<div class="callout" style="margin-bottom:12px">${escHtml(state.admin.error)}</div>`:""}
+ ${state.admin.status?`<div class="callout" style="border-color:color-mix(in srgb,var(--good) 40%,var(--line));margin-bottom:12px">${escHtml(state.admin.status)}</div>`:""}
+ <div class="form-grid">
+  <div class="field"><label>Titre du modèle</label><input id="admTitle" type="text" value="${escHtml(editing?.title||"")}" placeholder="Ex. : Constat anomalie PBO"></div>
+  <div class="field"><label>Ordre d'affichage</label><input id="admOrder" type="number" value="${escHtml(editing?.sort_order ?? (state.templates.length+1))}"></div>
+  <div class="field"><label>Courte description</label><input id="admDesc" type="text" value="${escHtml(editing?.description||"")}" placeholder="Résumé affiché sur la carte"></div>
+  <div class="field"><label>Libellé de la liste déroulante</label><input id="admReasonLabel" type="text" value="${escHtml(editing?.reason_label||"Motif")}" placeholder="Ex. : Motif du refus"></div>
+  <div class="field"><label>Libellé du champ principal</label><input id="admDetailsLabel" type="text" value="${escHtml(editing?.details_label||"Description et observations")}" placeholder="Ex. : Commentaires et circonstances"></div>
+  <div class="field"><label>Choix de la liste déroulante (1 par ligne)</label><textarea id="admReasons" placeholder="Option 1
+Option 2
+Autre">${escHtml(reasonsText)}</textarea></div>
+ </div>
+ <div class="row" style="margin-top:6px">
+  <button class="btn primary" id="admSaveBtn">${editing?"Enregistrer les modifications":"Ajouter le modèle"}</button>
+  ${editing?`<button class="btn subtle" id="admCancelEdit">Annuler la modification</button>`:""}
+ </div>
+ <div style="margin-top:20px;border-top:1px solid var(--line);padding-top:14px">
+  <h3 style="margin-bottom:10px">Modèles actuels (${state.templates.length})</h3>
+  ${state.templates.length ? state.templates.map(t=>`<div class="check" style="justify-content:space-between;align-items:center;gap:12px">
+   <div><b>${escHtml(t.title)}</b><div class="muted" style="font-size:12px">${escHtml(t.description||"Sans description")} • ${t.reasons.length} choix</div></div>
+   <div class="row">
+    <button class="btn subtle" data-adm-edit="${escHtml(t.id)}">Modifier</button>
+    <button class="btn" data-adm-del="${escHtml(t.id)}">Supprimer</button>
+   </div>
+  </div>`).join("") : `<p class="muted">Aucun modèle enregistré dans Supabase pour le moment.</p>`}
+ </div>
+</div>`;
+}
+
 function renderEspace(){
  const a=state.auth;
  if(a.status==="loading"||a.status==="idle")return `${header("Mon espace","Mon espace","Chargement…")}<div class="panel"><p class="muted">Connexion au service en cours…</p></div>`;
  if(a.status==="error"&&!a.user)return `${header("Mon espace","Mon espace","Le compte n'est pas disponible pour le moment.")}<div class="panel"><div class="callout">${a.error}</div><button class="btn" id="espaceRetry" style="margin-top:12px">Réessayer</button></div>`;
  if(a.user){
-  return `${header("Mon espace","Bonjour","Votre compte FiBro.")}<div class="panel"><div class="row between"><div><b>${a.user.email}</b><div class="muted" style="font-size:12px;margin-top:3px">Connecté</div></div><button class="btn" id="logoutBtn">Se déconnecter</button></div></div>
+  return `${header("Mon espace","Bonjour","Votre compte FiBro.")}<div class="panel"><div class="row between"><div><b>${escHtml(a.user.email)}</b><div class="muted" style="font-size:12px;margin-top:3px">${isAdmin()?"Connecté • Administrateur":"Connecté"}</div></div><button class="btn" id="logoutBtn">Se déconnecter</button></div></div>
 <div class="grid three">
 <div class="panel"><h3>Favoris</h3><p class="muted">Vos outils et fiches épinglés apparaîtront ici.</p></div>
 <div class="panel"><h3>Documents sauvegardés</h3><p class="muted">Bientôt disponible.</p></div>
 <div class="panel"><h3>Abonnement Premium</h3><p class="muted">Aucun abonnement actif.</p><span class="tag">Gratuit</span></div>
-</div>`;
+</div>${renderAdminPanel()}`;
  }
  const isSignup=a.view==="signup";
  const isForgot=a.view==="forgot";
@@ -190,7 +314,9 @@ ${!isForgot&&!isSignup?`<button class="btn subtle" id="forgotLink" style="width:
 </div>
 <div class="callout">Les fonctions gratuites restent utilisables sans compte. Un compte sert uniquement à retrouver vos favoris, vos documents sauvegardés et votre abonnement Premium.</div>`;
 }
+
 function render(){const v=$("#view");const pages={home:renderHome,diagnostic:renderDiagnostic,tools:renderTools,docs:renderDocs,documents:renderDocuments,safety:renderSafety,espace:renderEspace};v.innerHTML=(pages[state.page]||renderHome)();bindPage();}
+
 function bindPage(){
  $$("[data-page]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.page)));
  $$("[data-diag]").forEach(b=>b.addEventListener("click",()=>{state.diag=b.dataset.diag;state.diagStep=0;state.diagAnswers=[];render()}));
@@ -198,6 +324,7 @@ function bindPage(){
  $("#diagCancel")?.addEventListener("click",()=>{state.diag=null;render()});
  $("#diagNext")?.addEventListener("click",()=>{const a=$('input[name="diagAnswer"]:checked');if(!a){alert("Sélectionnez une réponse pour continuer.");return}state.diagAnswers[state.diagStep]=a.value;state.diagStep++;render()});
  $("#diagRestart")?.addEventListener("click",()=>{state.diag=null;state.diagStep=0;state.diagAnswers=[];render()});
+
  const update=()=>{const val=id=>Number($("#"+id)?.value);const fmt=n=>Number.isFinite(n)?n.toLocaleString("fr-FR",{maximumFractionDigits:4}):"—";
   if($("#dbmOut"))$("#dbmOut").innerHTML=`<strong>${fmt(10**(val("dbmIn")/10))} mW</strong>`;
   if($("#mwOut"))$("#mwOut").innerHTML=`<strong>${val("mwIn")>0?fmt(10*Math.log10(val("mwIn"))):"Valeur invalide"} dBm</strong>`;
@@ -206,16 +333,19 @@ function bindPage(){
   if($("#budgetOut"))$("#budgetOut").innerHTML=`Réception estimée<br><strong>${fmt(val("tx")-val("losses"))} dBm</strong>`;
  };
  ["dbmIn","mwIn","p1","p2","loss","length","tx","losses"].forEach(id=>$("#"+id)?.addEventListener("input",update));update();
+
  $("#docSearch")?.addEventListener("input",e=>{const pos=e.target.selectionStart;state.docSearch=e.target.value;const scroll=window.scrollY;render();const n=$("#docSearch");n?.focus();n?.setSelectionRange(pos,pos);window.scrollTo(0,scroll)});
  $$("[data-doc]").forEach(b=>b.addEventListener("click",()=>{const d=docs[Number(b.dataset.doc)];$("#docDetail").innerHTML=`<div class="panel" style="margin-top:16px"><div class="row between"><span class="tag">${d[2]}</span><button class="btn" id="closeDoc">Fermer</button></div><h3>${d[0]}</h3><p>${d[3]}</p><div class="result">${d[4]}</div></div>`;$("#closeDoc").onclick=()=>$("#docDetail").innerHTML=""}));
- $$("[data-document]").forEach(b=>b.addEventListener("click",()=>documentForm(b.dataset.document)));
+ $$("[data-document]").forEach(b=>b.addEventListener("click",()=>documentForm(Number(b.dataset.document))));
  $$("[data-safety]").forEach(b=>b.addEventListener("click",()=>safetyForm(Number(b.dataset.safety))));
+
  $("#espaceRetry")?.addEventListener("click",()=>{state.auth.status="loading";state.auth.error=null;render();initEspace()});
  $("#tabLogin")?.addEventListener("click",()=>{state.auth.view="login";state.auth.error=null;state.auth.notice=null;render()});
  $("#tabSignup")?.addEventListener("click",()=>{state.auth.view="signup";state.auth.error=null;state.auth.notice=null;render()});
  $("#forgotLink")?.addEventListener("click",()=>{state.auth.view="forgot";state.auth.error=null;state.auth.notice=null;render()});
  $("#backLogin")?.addEventListener("click",()=>{state.auth.view="login";state.auth.error=null;state.auth.notice=null;render()});
- $("#logoutBtn")?.addEventListener("click",async()=>{const client=await ensureSupabase().catch(()=>null);await client?.auth.signOut();state.auth.user=null;render()});
+ $("#logoutBtn")?.addEventListener("click",async()=>{const client=await ensureSupabase().catch(()=>null);await client?.auth.signOut();state.auth.user=null;state.admin.editingId=null;render()});
+
  $("#authSubmit")?.addEventListener("click",async(e)=>{
   const btn=e.currentTarget;const email=$("#authEmail")?.value.trim();const password=$("#authPassword")?.value;
   if(!email){state.auth.error="Indiquez votre adresse e-mail.";render();return}
@@ -239,18 +369,89 @@ function bindPage(){
     const {data,error}=await client.auth.signInWithPassword({email,password});
     if(error)throw error;
     state.auth.user=data.user;state.auth.error=null;state.auth.notice=null;
+    await loadDocumentTemplates(true);
    }
   }catch(err){state.auth.error=authErrorFr(err)}
   render();
  });
+
+ // --- Actions Admin sur les modèles de documents ---
+ $("#adminReloadBtn")?.addEventListener("click",async()=>{
+  state.admin.error=null;
+  await loadDocumentTemplates(true);
+  state.admin.status="Liste actualisée.";
+  render();
+ });
+ $("#admCancelEdit")?.addEventListener("click",()=>{
+  state.admin.editingId=null;state.admin.error=null;state.admin.status=null;
+  render();
+ });
+ $$("[data-adm-edit]").forEach(btn=>btn.addEventListener("click",()=>{
+  state.admin.editingId=btn.dataset.admEdit;
+  state.admin.error=null;state.admin.status=null;
+  render();
+ }));
+ $$("[data-adm-del]").forEach(btn=>btn.addEventListener("click",async()=>{
+  if(!isAdmin()) return;
+  if(!confirm("Supprimer ce modèle de document ?")) return;
+  state.admin.error=null;state.admin.status=null;
+  try{
+   const client=await ensureSupabase();
+   const {error}=await client.from("document_templates").delete().eq("id",btn.dataset.admDel);
+   if(error) throw error;
+   if(String(state.admin.editingId)===String(btn.dataset.admDel)) state.admin.editingId=null;
+   await loadDocumentTemplates(true);
+   state.admin.status="Modèle supprimé.";
+  }catch(err){state.admin.error=err.message||"Suppression impossible."}
+  render();
+ }));
+ $("#admSaveBtn")?.addEventListener("click",async(e)=>{
+  if(!isAdmin()) return;
+  const title=$("#admTitle")?.value.trim();
+  const description=$("#admDesc")?.value.trim()||"";
+  const reason_label=$("#admReasonLabel")?.value.trim()||"Motif";
+  const details_label=$("#admDetailsLabel")?.value.trim()||"Description et observations";
+  const sort_order=Number($("#admOrder")?.value)||1;
+  const reasons=normalizeReasons($("#admReasons")?.value||"");
+  if(!title){state.admin.error="Le titre du modèle est obligatoire.";render();return}
+  if(!reasons.length){state.admin.error="Ajoutez au moins un motif dans la liste déroulante.";render();return}
+  const btn=e.currentTarget;btn.disabled=true;
+  state.admin.error=null;state.admin.status=null;
+  try{
+   const client=await ensureSupabase();
+   const payload={title,description,reason_label,details_label,reasons,sort_order};
+   if(state.admin.editingId){
+    const {error}=await client.from("document_templates").update(payload).eq("id",state.admin.editingId);
+    if(error) throw error;
+    state.admin.editingId=null;
+    state.admin.status="Modèle mis à jour.";
+   }else{
+    const {error}=await client.from("document_templates").insert(payload);
+    if(error) throw error;
+    state.admin.status="Nouveau modèle ajouté.";
+   }
+   await loadDocumentTemplates(true);
+  }catch(err){state.admin.error=err.message||"Enregistrement impossible."}
+  render();
+ });
 }
-const docTypes={refusal:["Fiche de refus de travaux","Motif du refus","Commentaires et circonstances"],failure:["Compte rendu d'échec","Motif de l'échec","Constatations et actions réalisées"],defect:["Signalement de défaut d'infrastructure","Nature du défaut","Localisation et description détaillée"],work:["Compte rendu de travaux","Nature des travaux","Travaux réalisés et observations"]};
-function documentForm(type){const d=docTypes[type];$("#documentForm").innerHTML=`<div class="panel" id="docPrintable" style="margin-top:18px"><div class="row between"><div><span class="tag">Modèle universel</span><h3 style="margin:8px 0 0">${d[0]}</h3></div><button class="btn" id="closeForm">Fermer</button></div><div class="form-grid"><div class="field"><label>Nom du technicien</label><input id="fTech" placeholder="Nom / prénom"></div><div class="field"><label>Date</label><input id="fDate" type="date" value="${new Date().toISOString().slice(0,10)}"></div><div class="field"><label>Référence intervention (facultatif)</label><input id="fRef" placeholder="Référence interne"></div><div class="field"><label>Commune / lieu</label><input id="fPlace" placeholder="Lieu de l'intervention"></div><div class="field"><label>${d[1]}</label><select id="fReason"><option value="">Sélectionner…</option>${(type==="refusal"?["Infrastructure inaccessible","Fourreau obstrué","Absence de continuité","Accès ou autorisation impossible","Risque identifié","Refus du client / propriétaire","Autre"]:type==="failure"?["Échec de raccordement","Défaut de continuité","Signal optique absent","Signal hors spécification","Accès impossible","Autre"]:type==="defect"?["Câble endommagé","Boîtier détérioré","Chambre / regard dégradé","PBO inaccessible","Défaut de cheminement","Autre"]:["Raccordement client","Reprise de connectique","Remise en conformité","Contrôle / mesure","Autre"]).map(x=>`<option>${x}</option>`).join("")}</select></div><div class="field"><label>Point réseau concerné</label><input id="fPoint" placeholder="NRO / PM / PBO / PTO…"></div></div><div class="field"><label>${d[2]}</label><textarea id="fDetails" placeholder="Décrire les faits, les vérifications et les mesures utiles…"></textarea></div><div class="field"><label>Mesures / valeurs relevées (facultatif)</label><textarea id="fMeasures" placeholder="Ex. : puissance mesurée, longueur, appareil utilisé…"></textarea></div><div class="field"><label>Suite donnée / action demandée</label><textarea id="fAction" placeholder="Action à prévoir, service à solliciter, réserves…"></textarea></div><div class="row"><button class="btn primary" id="clearDoc">Effacer la fiche</button></div></div>`;
- $("#closeForm").onclick=()=>$("#documentForm").innerHTML="";$("#clearDoc").onclick=()=>{$$("#docPrintable input,#docPrintable textarea,#docPrintable select").forEach(x=>{if(x.type==="date")x.value=new Date().toISOString().slice(0,10);else x.value=""})};$("#docPrintable").scrollIntoView({behavior:"smooth",block:"start"});}
-function safetyForm(i){const s=safety[i];const items=["Les risques spécifiques au site ont été identifiés.","Les accès et autorisations nécessaires sont confirmés.","Les équipements de protection adaptés sont disponibles et en bon état.","La zone de travail est sécurisée et balisée si nécessaire.","Les consignes de l'employeur et du gestionnaire sont connues.","La zone est remise en sécurité en fin d'intervention."];$("#safetyDetail").innerHTML=`<div class="panel" style="margin-top:18px"><div class="row between"><h3>${s[0]}</h3><button class="btn" id="closeSafety">Fermer</button></div><p class="muted">${s[1]}</p>${items.map((x,i)=>`<label class="check"><input type="checkbox"> <span>${x}</span></label>`).join("")}<div class="callout" style="margin-top:12px">Cette checklist est un aide-mémoire générique, pas une autorisation de travail ni une analyse de risques. Adapter au chantier et aux consignes applicables.</div></div>`;$("#closeSafety").onclick=()=>$("#safetyDetail").innerHTML="";$("#safetyDetail").scrollIntoView({behavior:"smooth",block:"start"});}
+
+function documentForm(index){
+ const list=state.templates.length?state.templates:DEFAULT_DOC_TEMPLATES;
+ const t=list[index];
+ if(!t) return;
+ const reasons=normalizeReasons(t.reasons);
+ $("#documentForm").innerHTML=`<div class="panel" id="docPrintable" style="margin-top:18px"><div class="row between"><div><span class="tag">Modèle universel</span><h3 style="margin:8px 0 0">${escHtml(t.title)}</h3></div><button class="btn" id="closeForm">Fermer</button></div><div class="form-grid"><div class="field"><label>Nom du technicien</label><input id="fTech" placeholder="Nom / prénom"></div><div class="field"><label>Date</label><input id="fDate" type="date" value="${new Date().toISOString().slice(0,10)}"></div><div class="field"><label>Référence intervention (facultatif)</label><input id="fRef" placeholder="Référence interne"></div><div class="field"><label>Commune / lieu</label><input id="fPlace" placeholder="Lieu de l'intervention"></div><div class="field"><label>${escHtml(t.reason_label||"Motif")}</label><select id="fReason"><option value="">Sélectionner…</option>${reasons.map(x=>`<option>${escHtml(x)}</option>`).join("")}</select></div><div class="field"><label>Point réseau concerné</label><input id="fPoint" placeholder="NRO / PM / PBO / PTO…"></div></div><div class="field"><label>${escHtml(t.details_label||"Description et observations")}</label><textarea id="fDetails" placeholder="Décrire les faits, les vérifications et les mesures utiles…"></textarea></div><div class="field"><label>Mesures / valeurs relevées (facultatif)</label><textarea id="fMeasures" placeholder="Ex. : puissance mesurée, longueur, appareil utilisé…"></textarea></div><div class="field"><label>Suite donnée / action demandée</label><textarea id="fAction" placeholder="Action à prévoir, service à solliciter, réserves…"></textarea></div><div class="row"><button class="btn primary" id="clearDoc">Effacer la fiche</button></div></div>`;
+ $("#closeForm").onclick=()=>$("#documentForm").innerHTML="";
+ $("#clearDoc").onclick=()=>{$$("#docPrintable input,#docPrintable textarea,#docPrintable select").forEach(x=>{if(x.type==="date")x.value=new Date().toISOString().slice(0,10);else x.value=""})};
+ $("#docPrintable").scrollIntoView({behavior:"smooth",block:"start"});
+}
+
+function safetyForm(i){const s=safety[i];const items=["Les risques spécifiques au site ont été identifiés.","Les accès et autorisations nécessaires sont confirmés.","Les équipements de protection adaptés sont disponibles et en bon état.","La zone de travail est sécurisée et balisée si nécessaire.","Les consignes de l'employeur et du gestionnaire sont connues.","La zone est remise en sécurité en fin d'intervention."];$("#safetyDetail").innerHTML=`<div class="panel" style="margin-top:18px"><div class="row between"><h3>${s[0]}</h3><button class="btn" id="closeSafety">Fermer</button></div><p class="muted">${s[1]}</p>${items.map(x=>`<label class="check"><input type="checkbox"> <span>${x}</span></label>`).join("")}<div class="callout" style="margin-top:12px">Cette checklist est un aide-mémoire générique, pas une autorisation de travail ni une analyse de risques. Adapter au chantier et aux consignes applicables.</div></div>`;$("#closeSafety").onclick=()=>$("#safetyDetail").innerHTML="";$("#safetyDetail").scrollIntoView({behavior:"smooth",block:"start"});}
+
+$(".brand")?.addEventListener("click",()=>go("home"));
+$(".brand")?.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();go("home")}});
 $("#themeBtn").addEventListener("click",()=>setTheme(state.theme==="dark"?"light":"dark"));
 let deferredInstall=null;window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredInstall=e;$("#installBtn").hidden=false});$("#installBtn").addEventListener("click",async()=>{if(!deferredInstall)return;deferredInstall.prompt();await deferredInstall.userChoice;deferredInstall=null;$("#installBtn").hidden=true});
 if("serviceWorker" in navigator && location.protocol.startsWith("http"))window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
-$(".brand")?.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();go("home")}});
-$(".brand")?.addEventListener("click", () => go("home"));
 setTheme(state.theme);renderNav();render();
