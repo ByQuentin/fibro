@@ -80,17 +80,7 @@ const state = {
   docSearch: "",
   templates: DEFAULT_DOC_TEMPLATES.slice(),
   templatesLoaded: false,
-  admin: {
-    activeModule: null,
-    editingId: null,
-    status: null,
-    error: null,
-    isAdmin: false,
-    users: [],
-    usersLoaded: false,
-    userError: null,
-    pendingAction: null
-  },
+  isAdmin: false,
   auth: {
     status: "idle",
     view: "login",
@@ -139,18 +129,16 @@ function isFallbackAdmin(user) {
 }
 
 function isAdmin() {
-  return Boolean(state.admin.isAdmin || isFallbackAdmin(state.auth.user));
+  return Boolean(state.isAdmin || isFallbackAdmin(state.auth.user));
 }
 
 async function refreshCurrentUserRole() {
   const u = state.auth.user;
   if (!u) {
-    state.admin.isAdmin = false;
-    state.admin.users = [];
-    state.admin.usersLoaded = false;
+    state.isAdmin = false;
     return false;
   }
-  state.admin.isAdmin = isFallbackAdmin(u);
+  state.isAdmin = isFallbackAdmin(u);
   try {
     const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
     const { data, error } = await withTimeout(
@@ -159,35 +147,10 @@ async function refreshCurrentUserRole() {
       "network-timeout"
     );
     if (!error && data) {
-      state.admin.isAdmin = Boolean(data.is_admin || isFallbackAdmin(u));
+      state.isAdmin = Boolean(data.is_admin || isFallbackAdmin(u));
     }
   } catch (_) {}
   return isAdmin();
-}
-
-async function loadUsersList(force = false) {
-  if (!isAdmin()) {
-    state.admin.users = [];
-    state.admin.usersLoaded = false;
-    return [];
-  }
-  if (state.admin.usersLoaded && !force) return state.admin.users;
-  state.admin.userError = null;
-  try {
-    const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
-    const { data, error } = await withTimeout(
-      client.from("profiles").select("id,email,is_admin,created_at").order("created_at", { ascending: true }),
-      4000,
-      "network-timeout"
-    );
-    if (error) throw error;
-    state.admin.users = Array.isArray(data) ? data : [];
-    state.admin.usersLoaded = true;
-  } catch (err) {
-    state.admin.userError = err.message || "Impossible de charger les utilisateurs.";
-  }
-  if (state.page === "espace") render();
-  return state.admin.users;
 }
 
 async function ensureSupabase() {
@@ -201,25 +164,16 @@ async function ensureSupabase() {
       }
       await withTimeout(
         loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.106.0/dist/umd/supabase.js"),
-        5000,
+        4500,
         "network-timeout"
       );
       supabaseClient = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_PUBLISHABLE_KEY);
       supabaseClient.auth.onAuthStateChange(async (_evt, session) => {
         state.auth.user = session?.user || null;
         if (state.auth.user) {
-          await Promise.allSettled([
-            refreshCurrentUserRole(),
-            loadDocumentTemplates()
-          ]);
-          if (isAdmin()) await loadUsersList().catch(() => {});
+          await Promise.allSettled([refreshCurrentUserRole(), loadDocumentTemplates()]);
         } else {
-          state.admin.activeModule = null;
-          state.admin.editingId = null;
-          state.admin.pendingAction = null;
-          state.admin.isAdmin = false;
-          state.admin.users = [];
-          state.admin.usersLoaded = false;
+          state.isAdmin = false;
           state.templates = DEFAULT_DOC_TEMPLATES.slice();
           state.templatesLoaded = false;
         }
@@ -300,11 +254,7 @@ async function initEspace() {
     if (error) throw error;
     state.auth.user = data?.session?.user || null;
     if (state.auth.user) {
-      await Promise.allSettled([
-        refreshCurrentUserRole(),
-        loadDocumentTemplates()
-      ]);
-      if (isAdmin()) await loadUsersList().catch(() => {});
+      await Promise.allSettled([refreshCurrentUserRole(), loadDocumentTemplates()]);
     }
   } catch (e) {
     state.auth.error = authErrorFr(e);
@@ -312,115 +262,6 @@ async function initEspace() {
     state.auth.status = "ready";
     if (state.page === "espace" || PROTECTED_PAGES.has(state.page)) render();
   }
-}
-
-function hasUnsavedDocumentDraft() {
-  if (state.admin.activeModule !== "docs") return false;
-  const titleEl = $("#admTitle");
-  const descEl = $("#admDesc");
-  const reasonLabelEl = $("#admReasonLabel");
-  const detailsLabelEl = $("#admDetailsLabel");
-  const orderEl = $("#admOrder");
-  const reasonsEl = $("#admReasons");
-  if (!titleEl || !descEl || !reasonLabelEl || !detailsLabelEl || !orderEl || !reasonsEl) return false;
-
-  const editing = state.admin.editingId
-    ? state.templates.find((t) => String(t.id) === String(state.admin.editingId))
-    : null;
-
-  const baseTitle = editing ? editing.title || "" : "";
-  const baseDesc = editing ? editing.description || "" : "";
-  const baseReasonLabel = editing ? editing.reason_label || "Motif" : "Motif";
-  const baseDetailsLabel = editing ? editing.details_label || "Description et observations" : "Description et observations";
-  const baseOrder = String(editing ? editing.sort_order : state.templates.length + 1);
-  const baseReasons = editing ? editing.reasons.join("\n") : "";
-
-  const curTitle = titleEl.value.trim();
-  const curDesc = descEl.value.trim();
-  const curReasonLabel = reasonLabelEl.value.trim();
-  const curDetailsLabel = detailsLabelEl.value.trim();
-  const curOrder = String(orderEl.value);
-  const curReasons = reasonsEl.value.replace(/\r\n/g, "\n").trim();
-
-  return (
-    curTitle !== baseTitle.trim() ||
-    curDesc !== baseDesc.trim() ||
-    curReasonLabel !== baseReasonLabel.trim() ||
-    curDetailsLabel !== baseDetailsLabel.trim() ||
-    curOrder !== baseOrder ||
-    curReasons !== baseReasons.trim()
-  );
-}
-
-async function executeAdminPendingAction(action) {
-  if (!action) return;
-  if (action.type === "page") {
-    state.admin.pendingAction = null;
-    state.admin.editingId = null;
-    state.admin.error = null;
-    state.admin.status = null;
-    state.page = action.page;
-    state.diag = null;
-    renderNav();
-    render();
-    if (action.page === "documents") loadDocumentTemplates();
-    if ((action.page === "espace" || PROTECTED_PAGES.has(action.page)) && state.auth.status === "idle") {
-      state.auth.status = "loading";
-      render();
-      initEspace();
-    }
-    return;
-  }
-  if (action.type === "module") {
-    state.admin.pendingAction = null;
-    state.admin.editingId = null;
-    state.admin.error = null;
-    state.admin.status = null;
-    state.admin.userError = null;
-    state.admin.activeModule = action.module;
-    if (action.module === "users" && !state.admin.usersLoaded) {
-      await loadUsersList(true).catch(() => {});
-    }
-    render();
-    return;
-  }
-  if (action.type === "edit") {
-    state.admin.pendingAction = null;
-    state.admin.editingId = action.id;
-    state.admin.error = null;
-    state.admin.status = null;
-    render();
-    return;
-  }
-  if (action.type === "cancelEdit") {
-    state.admin.pendingAction = null;
-    state.admin.editingId = null;
-    state.admin.error = null;
-    state.admin.status = null;
-    render();
-    return;
-  }
-  if (action.type === "logout") {
-    state.admin.pendingAction = null;
-    const client = await ensureSupabase().catch(() => null);
-    await client?.auth.signOut();
-    state.auth.user = null;
-    state.admin.activeModule = null;
-    state.admin.editingId = null;
-    state.admin.isAdmin = false;
-    state.admin.users = [];
-    state.admin.usersLoaded = false;
-    render();
-  }
-}
-
-function requestGuardedAction(action) {
-  if (hasUnsavedDocumentDraft()) {
-    state.admin.pendingAction = action;
-    render();
-    return;
-  }
-  executeAdminPendingAction(action);
 }
 
 function renderLockedSection(sectionTitle) {
@@ -628,16 +469,7 @@ function renderNav() {
   $("#mobileNav").innerHTML = nav
     .map(([id, ico, label]) => `<button data-page="${id}" class="${state.page === id ? "active" : ""}" aria-current="${state.page === id ? "page" : "false"}"><span>${ico}</span>${label}</button>`)
     .join("");
-  $$("[data-page]").forEach((b) =>
-    b.addEventListener("click", () => {
-      const target = b.dataset.page;
-      if (state.page === "espace" && isAdmin() && target !== "espace") {
-        requestGuardedAction({ type: "page", page: target });
-      } else {
-        go(target);
-      }
-    })
-  );
+  $$("[data-page]").forEach((b) => b.addEventListener("click", () => go(b.dataset.page)));
 }
 
 function go(page) {
@@ -776,122 +608,6 @@ function renderSafety() {
   );
 }
 
-function renderUnsavedModal() {
-  if (!state.admin.pendingAction) return "";
-  return (
-    '<div style="position:fixed;inset:0;z-index:60;background:rgba(10,20,32,.55);display:flex;align-items:center;justify-content:center;padding:16px">' +
-    '<div class="panel" style="max-width:440px;width:100%;margin:0">' +
-    '<span class="tag" style="color:var(--warn)">Modifications non enregistrées</span>' +
-    '<h3 style="margin:10px 0 6px">Enregistrer vos modifications ?</h3>' +
-    '<p class="muted" style="margin:0 0 16px">Vous avez modifié ou commencé un modèle sans enregistrer. Voulez-vous enregistrer avant de quitter ou ignorer ces changements ?</p>' +
-    '<div class="row" style="justify-content:flex-end">' +
-    '<button class="btn" id="unsavedIgnoreBtn">Ignorer</button>' +
-    '<button class="btn primary" id="unsavedSaveBtn">Enregistrer</button>' +
-    "</div>" +
-    "</div>" +
-    "</div>"
-  );
-}
-
-function renderUsersModule() {
-  const currentId = state.auth.user?.id || "";
-  return (
-    '<div class="panel" style="margin-top:14px">' +
-    '<div class="row between">' +
-    `<div><span class="tag">Module • Utilisateurs</span><h3 style="margin:8px 0 0">Utilisateurs & droits administrateur (${state.admin.users.length})</h3></div>` +
-    '<div class="row"><button class="btn subtle" id="usersReloadBtn">Actualiser</button><button class="btn" id="closeAdminModule">Fermer</button></div>' +
-    "</div>" +
-    '<p class="muted" style="margin-top:6px">Consultez les comptes inscrits et accordez ou retirez le statut administrateur.</p>' +
-    (state.admin.userError ? `<div class="callout" style="margin-bottom:12px">${escHtml(state.admin.userError)}</div>` : "") +
-    (state.admin.users.length
-      ? state.admin.users
-          .map((u) => {
-            const isSelf = String(u.id) === String(currentId);
-            const badge = u.is_admin
-              ? '<span class="tag" style="color:var(--good)">Administrateur</span>'
-              : '<span class="tag">Utilisateur</span>';
-            const titleAttr = isSelf && u.is_admin ? ' title="Vous ne pouvez pas retirer vos propres droits ici"' : "";
-            return (
-              '<div class="check" style="justify-content:space-between;align-items:center;gap:12px">' +
-              `<div><b>${escHtml(u.email || "Sans e-mail")}</b><div class="row" style="margin-top:4px;gap:6px">${badge}${isSelf ? '<span class="tag">Vous</span>' : ""}</div></div>` +
-              `<button class="btn ${u.is_admin ? "subtle" : "primary"}" data-toggle-admin="${escHtml(u.id)}" data-next-admin="${u.is_admin ? "0" : "1"}"${titleAttr}>${u.is_admin ? "Retirer admin" : "Passer admin"}</button>` +
-              "</div>"
-            );
-          })
-          .join("")
-      : '<p class="muted">Aucun utilisateur chargé pour le moment.</p>') +
-    "</div>"
-  );
-}
-
-function renderDocumentsModule() {
-  const editing = state.admin.editingId
-    ? state.templates.find((t) => String(t.id) === String(state.admin.editingId))
-    : null;
-  const reasonsText = editing ? editing.reasons.join("\n") : "";
-  const saveLabel = editing ? "Enregistrer les modifications" : "Ajouter le modèle";
-  const orderVal = editing ? editing.sort_order : state.templates.length + 1;
-
-  return (
-    '<div class="panel" style="margin-top:14px">' +
-    '<div class="row between">' +
-    `<div><span class="tag">Module • Gestion des Documents</span><h3 style="margin:8px 0 0">Modèles de documents (${state.templates.length})</h3></div>` +
-    '<div class="row"><button class="btn subtle" id="adminReloadBtn">Actualiser</button><button class="btn" id="closeAdminModule">Fermer</button></div>' +
-    "</div>" +
-    '<p class="muted" style="margin-top:6px">Créez, modifiez ou supprimez les modèles disponibles dans la rubrique <b>Documents</b>.</p>' +
-    (state.admin.error ? `<div class="callout" style="margin-bottom:12px">${escHtml(state.admin.error)}</div>` : "") +
-    (state.admin.status
-      ? `<div class="callout" style="border-color:color-mix(in srgb,var(--good) 40%,var(--line));margin-bottom:12px">${escHtml(state.admin.status)}</div>`
-      : "") +
-    '<div class="form-grid">' +
-    `<div class="field"><label>Titre du modèle</label><input id="admTitle" type="text" value="${escHtml(editing?.title || "")}" placeholder="Ex. : Constat anomalie PBO"></div>` +
-    `<div class="field"><label>Ordre d'affichage</label><input id="admOrder" type="number" value="${escHtml(orderVal)}"></div>` +
-    `<div class="field"><label>Courte description</label><input id="admDesc" type="text" value="${escHtml(editing?.description || "")}" placeholder="Résumé affiché sur la carte"></div>` +
-    `<div class="field"><label>Libellé de la liste déroulante</label><input id="admReasonLabel" type="text" value="${escHtml(editing?.reason_label || "Motif")}" placeholder="Ex. : Motif du refus"></div>` +
-    `<div class="field"><label>Libellé du champ principal</label><input id="admDetailsLabel" type="text" value="${escHtml(editing?.details_label || "Description et observations")}" placeholder="Ex. : Commentaires et circonstances"></div>` +
-    `<div class="field"><label>Choix de la liste déroulante (1 par ligne)</label><textarea id="admReasons" placeholder="Option 1 / Option 2 / Autre">${escHtml(reasonsText)}</textarea></div>` +
-    "</div>" +
-    '<div class="row" style="margin-top:6px">' +
-    `<button class="btn primary" id="admSaveBtn">${escHtml(saveLabel)}</button>` +
-    (editing ? '<button class="btn subtle" id="admCancelEdit">Annuler la modification</button>' : "") +
-    "</div>" +
-    '<div style="margin-top:20px;border-top:1px solid var(--line);padding-top:14px">' +
-    `<h3 style="margin-bottom:10px">Modèles actuels (${state.templates.length})</h3>` +
-    (state.templates.length
-      ? state.templates
-          .map(
-            (t) =>
-              '<div class="check" style="justify-content:space-between;align-items:center;gap:12px">' +
-              `<div><b>${escHtml(t.title)}</b><div class="muted" style="font-size:12px">${escHtml(t.description || "Sans description")} • ${t.reasons.length} choix</div></div>` +
-              '<div class="row">' +
-              `<button class="btn subtle" data-adm-edit="${escHtml(t.id)}">Modifier</button>` +
-              `<button class="btn" data-adm-del="${escHtml(t.id)}">Supprimer</button>` +
-              "</div>" +
-              "</div>"
-          )
-          .join("")
-      : '<p class="muted">Aucun modèle enregistré dans Supabase pour le moment.</p>') +
-    "</div>" +
-    "</div>"
-  );
-}
-
-function renderAdminPanel() {
-  if (!isAdmin()) return "";
-  const active = state.admin.activeModule;
-  return (
-    '<div class="panel" style="margin-top:18px">' +
-    '<div class="row between"><div><span class="tag">Administration</span><h3 style="margin:8px 0 0">Modules</h3></div><span class="muted" style="font-size:12px">Cliquez sur un module pour l\'ouvrir</span></div>' +
-    '<div class="grid" style="margin-top:12px">' +
-    `<button class="tile" data-open-module="users" style="${active === "users" ? "border-color:var(--brand)" : ""}"><span class="tile-ico">◐</span><span><b>Utilisateurs</b><small>${state.admin.users.length} compte(s) • Gestion des droits</small></span></button>` +
-    `<button class="tile" data-open-module="docs" style="${active === "docs" ? "border-color:var(--brand)" : ""}"><span class="tile-ico">▧</span><span><b>Gestion des Documents</b><small>${state.templates.length} modèle(s) • Création et édition</small></span></button>` +
-    "</div>" +
-    "</div>" +
-    (active === "users" ? renderUsersModule() : active === "docs" ? renderDocumentsModule() : "") +
-    renderUnsavedModal()
-  );
-}
-
 function renderEspace() {
   const a = state.auth;
   if (a.status === "loading" || a.status === "idle") {
@@ -901,6 +617,9 @@ function renderEspace() {
     return `${header("Mon espace", "Mon espace", "Le compte n'est pas disponible pour le moment.")}<div class="panel"><div class="callout">${escHtml(a.error)}</div><button class="btn" id="espaceRetry" style="margin-top:12px">Réessayer</button></div>`;
   }
   if (a.user) {
+    const adminBox = isAdmin()
+      ? '<div class="panel" style="margin-top:18px"><div class="row between"><div><span class="tag">Administration</span><h3 style="margin:8px 0 4px">Page d\'administration</h3><p class="muted" style="margin:0">Gérez les utilisateurs et les modèles de documents sur une page dédiée.</p></div><a class="btn primary" href="./admin.html">Ouvrir l\'administration →</a></div></div>'
+      : "";
     return (
       `${header("Mon espace", "Bonjour", "Votre compte FiBro.")}` +
       `<div class="panel"><div class="row between"><div><b>${escHtml(a.user.email)}</b><div class="muted" style="font-size:12px;margin-top:3px">${isAdmin() ? "Connecté • Administrateur" : "Connecté"}</div></div><button class="btn" id="logoutBtn">Se déconnecter</button></div></div>` +
@@ -909,7 +628,7 @@ function renderEspace() {
       '<div class="panel"><h3>Documents sauvegardés</h3><p class="muted">Bientôt disponible.</p></div>' +
       '<div class="panel"><h3>Abonnement Premium</h3><p class="muted">Aucun abonnement actif.</p><span class="tag">Gratuit</span></div>' +
       "</div>" +
-      renderAdminPanel()
+      adminBox
     );
   }
   const isSignup = a.view === "signup";
@@ -948,62 +667,8 @@ function render() {
   bindPage();
 }
 
-async function saveDocumentTemplateFromForm() {
-  if (!isAdmin()) return false;
-  const title = $("#admTitle")?.value.trim();
-  const description = $("#admDesc")?.value.trim() || "";
-  const reason_label = $("#admReasonLabel")?.value.trim() || "Motif";
-  const details_label = $("#admDetailsLabel")?.value.trim() || "Description et observations";
-  const sort_order = Number($("#admOrder")?.value) || 1;
-  const reasons = normalizeReasons($("#admReasons")?.value || "");
-  if (!title) {
-    state.admin.error = "Le titre du modèle est obligatoire.";
-    state.admin.pendingAction = null;
-    render();
-    return false;
-  }
-  if (!reasons.length) {
-    state.admin.error = "Ajoutez au moins un motif dans la liste déroulante.";
-    state.admin.pendingAction = null;
-    render();
-    return false;
-  }
-  state.admin.error = null;
-  state.admin.status = null;
-  try {
-    const client = await withTimeout(ensureSupabase(), 4500, "network-timeout");
-    const payload = { title, description, reason_label, details_label, reasons, sort_order };
-    if (state.admin.editingId) {
-      const { error } = await client.from("document_templates").update(payload).eq("id", state.admin.editingId);
-      if (error) throw error;
-      state.admin.editingId = null;
-      state.admin.status = "Modèle mis à jour.";
-    } else {
-      const { error } = await client.from("document_templates").insert(payload);
-      if (error) throw error;
-      state.admin.status = "Nouveau modèle ajouté.";
-    }
-    await loadDocumentTemplates(true);
-    return true;
-  } catch (err) {
-    state.admin.error = err.message || "Enregistrement impossible.";
-    state.admin.pendingAction = null;
-    render();
-    return false;
-  }
-}
-
 function bindPage() {
-  $$("[data-page]").forEach((b) =>
-    b.addEventListener("click", () => {
-      const target = b.dataset.page;
-      if (state.page === "espace" && isAdmin() && target !== "espace") {
-        requestGuardedAction({ type: "page", page: target });
-      } else {
-        go(target);
-      }
-    })
-  );
+  $$("[data-page]").forEach((b) => b.addEventListener("click", () => go(b.dataset.page)));
   $$("[data-diag]").forEach((b) =>
     b.addEventListener("click", () => {
       state.diag = b.dataset.diag;
@@ -1107,8 +772,12 @@ function bindPage() {
     state.auth.notice = null;
     render();
   });
-  $("#logoutBtn")?.addEventListener("click", () => {
-    requestGuardedAction({ type: "logout" });
+  $("#logoutBtn")?.addEventListener("click", async () => {
+    const client = await ensureSupabase().catch(() => null);
+    await client?.auth.signOut();
+    state.auth.user = null;
+    state.isAdmin = false;
+    render();
   });
 
   $("#authSubmit")?.addEventListener("click", async (e) => {
@@ -1151,123 +820,12 @@ function bindPage() {
         state.auth.user = data.user;
         state.auth.error = null;
         state.auth.notice = null;
-        await Promise.allSettled([
-          refreshCurrentUserRole(),
-          loadDocumentTemplates(true)
-        ]);
-        if (isAdmin()) await loadUsersList(true).catch(() => {});
+        await Promise.allSettled([refreshCurrentUserRole(), loadDocumentTemplates(true)]);
       }
     } catch (err) {
       state.auth.error = authErrorFr(err);
     }
     render();
-  });
-
-  $$("[data-open-module]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      const targetMod = btn.dataset.openModule === "docs" ? "docs" : "users";
-      const nextMod = state.admin.activeModule === targetMod ? null : targetMod;
-      if (state.admin.activeModule === "docs" && nextMod !== "docs") {
-        requestGuardedAction({ type: "module", module: nextMod });
-      } else {
-        executeAdminPendingAction({ type: "module", module: nextMod });
-      }
-    })
-  );
-
-  $("#closeAdminModule")?.addEventListener("click", () => {
-    if (state.admin.activeModule === "docs") {
-      requestGuardedAction({ type: "module", module: null });
-    } else {
-      executeAdminPendingAction({ type: "module", module: null });
-    }
-  });
-
-  $("#unsavedIgnoreBtn")?.addEventListener("click", async () => {
-    const act = state.admin.pendingAction;
-    await executeAdminPendingAction(act);
-  });
-
-  $("#unsavedSaveBtn")?.addEventListener("click", async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    const act = state.admin.pendingAction;
-    const saved = await saveDocumentTemplateFromForm();
-    if (saved && act) {
-      await executeAdminPendingAction(act);
-    }
-  });
-
-  $("#usersReloadBtn")?.addEventListener("click", async () => {
-    await loadUsersList(true);
-    render();
-  });
-
-  $$("[data-toggle-admin]").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      if (!isAdmin()) return;
-      const targetId = btn.dataset.toggleAdmin;
-      const nextAdmin = btn.dataset.nextAdmin === "1";
-      if (String(targetId) === String(state.auth.user?.id) && !nextAdmin) {
-        state.admin.userError = "Vous ne pouvez pas retirer vos propres droits administrateur ici.";
-        render();
-        return;
-      }
-      btn.disabled = true;
-      state.admin.userError = null;
-      try {
-        const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
-        const { error } = await client.from("profiles").update({ is_admin: nextAdmin }).eq("id", targetId);
-        if (error) throw error;
-        await loadUsersList(true);
-      } catch (err) {
-        state.admin.userError = err.message || "Impossible de modifier le rôle.";
-      }
-      render();
-    })
-  );
-
-  $("#adminReloadBtn")?.addEventListener("click", async () => {
-    state.admin.error = null;
-    await loadDocumentTemplates(true);
-    state.admin.status = "Liste actualisée.";
-    render();
-  });
-
-  $("#admCancelEdit")?.addEventListener("click", () => {
-    requestGuardedAction({ type: "cancelEdit" });
-  });
-
-  $$("[data-adm-edit]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      requestGuardedAction({ type: "edit", id: btn.dataset.admEdit });
-    })
-  );
-
-  $$("[data-adm-del]").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      if (!isAdmin()) return;
-      if (!confirm("Supprimer ce modèle de document ?")) return;
-      state.admin.error = null;
-      state.admin.status = null;
-      try {
-        const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
-        const { error } = await client.from("document_templates").delete().eq("id", btn.dataset.admDel);
-        if (error) throw error;
-        if (String(state.admin.editingId) === String(btn.dataset.admDel)) state.admin.editingId = null;
-        await loadDocumentTemplates(true);
-        state.admin.status = "Modèle supprimé.";
-      } catch (err) {
-        state.admin.error = err.message || "Suppression impossible.";
-      }
-      render();
-    })
-  );
-
-  $("#admSaveBtn")?.addEventListener("click", async (e) => {
-    if (!isAdmin()) return;
-    e.currentTarget.disabled = true;
-    await saveDocumentTemplateFromForm();
   });
 }
 
@@ -1328,21 +886,11 @@ function safetyForm(i) {
   $("#safetyDetail").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-$(".brand")?.addEventListener("click", () => {
-  if (state.page === "espace" && isAdmin()) {
-    requestGuardedAction({ type: "page", page: "home" });
-  } else {
-    go("home");
-  }
-});
+$(".brand")?.addEventListener("click", () => go("home"));
 $(".brand")?.addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
-    if (state.page === "espace" && isAdmin()) {
-      requestGuardedAction({ type: "page", page: "home" });
-    } else {
-      go("home");
-    }
+    go("home");
   }
 });
 $("#themeBtn").addEventListener("click", () => setTheme(state.theme === "dark" ? "light" : "dark"));
