@@ -1,6 +1,7 @@
 const $ = (s, root=document) => root.querySelector(s);
 const $$ = (s, root=document) => [...root.querySelectorAll(s)];
 const FIBRO_REDIRECT_URL = "https://byquentin.github.io/fibro/";
+const PROTECTED_PAGES = new Set(["docs", "documents"]);
 const state = {page:"home",theme:localStorage.getItem("fa-theme")||"light",diag:null,diagStep:0,diagAnswers:[],docSearch:"",
  auth:{status:"idle",view:"login",user:null,error:null,notice:null}};
 const nav = [
@@ -24,7 +25,7 @@ async function ensureSupabase(){
   if(!cfg.SUPABASE_URL||cfg.SUPABASE_URL.includes("TON-PROJET")){throw new Error("config-missing")}
   await loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.106.0/dist/umd/supabase.js");
   supabaseClient=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_PUBLISHABLE_KEY);
-  supabaseClient.auth.onAuthStateChange((_evt,session)=>{state.auth.user=session?.user||null;if(state.page==="espace")render()});
+  supabaseClient.auth.onAuthStateChange((_evt,session)=>{state.auth.user=session?.user||null;if(state.page==="espace"||PROTECTED_PAGES.has(state.page))render()});
   return supabaseClient;
  })();
  return supabaseLoading;
@@ -50,7 +51,21 @@ async function initEspace(){
   state.auth.status="error";
   state.auth.error=authErrorFr(e);
  }
- if(state.page==="espace")render();
+ if(state.page==="espace"||PROTECTED_PAGES.has(state.page))render();
+}
+function renderLockedSection(sectionTitle){
+ if(state.auth.status==="loading"){
+  return `${header(sectionTitle,"Accès réservé","Vérification de votre session…")}<div class="panel"><p class="muted">Vérification de votre compte en cours…</p></div>`;
+ }
+ return `${header(sectionTitle,"Accès réservé aux utilisateurs inscrits","Connectez-vous ou créez un compte pour accéder à cette rubrique.")}
+<div class="panel">
+ <h3>Connexion requise</h3>
+ <p class="muted">Les rubriques <b>Documentation</b> et <b>Documents</b> sont réservées aux comptes inscrits sur FiBro.</p>
+ <div class="row" style="margin-top:14px">
+  <button class="btn primary" data-page="espace">Se connecter ou créer un compte →</button>
+  <button class="btn subtle" data-page="home">Retour à l'accueil</button>
+ </div>
+</div>`;
 }
 const diagnoses = [
  {id:"no-signal",title:"Absence totale de signal optique",desc:"Aucune puissance détectée au point de mesure.",questions:[
@@ -113,7 +128,7 @@ const safety = [
 function setTheme(t){state.theme=t;document.documentElement.dataset.theme=t;localStorage.setItem("fa-theme",t);$("#themeBtn").textContent=t==="dark"?"☀":"☾";$("#themeBtn").setAttribute("aria-label",t==="dark"?"Passer au thème clair":"Passer au thème sombre");const meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.setAttribute("content",t==="dark"?"#101923":"#172b42");}
 function navHtml(cls=""){return nav.map(([id,ico,label])=>`<button class="nav-btn ${state.page===id?"active":""}" data-page="${id}"><span class="nav-ico">${ico}</span>${label}</button>`).join("")}
 function renderNav(){$("#sideNav").innerHTML=navHtml()+`<div class="sidebar-note">Version de démonstration V1<br>Contenus techniques à valider selon les procédures applicables.</div>`;$("#mobileNav").innerHTML=nav.map(([id,ico,label])=>`<button data-page="${id}" class="${state.page===id?"active":""}" aria-current="${state.page===id?"page":"false"}"><span>${ico}</span>${label}</button>`).join("");$$("[data-page]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.page)));}
-function go(page){state.page=page;state.diag=null;renderNav();render();if(page==="espace"&&state.auth.status==="idle"){state.auth.status="loading";render();initEspace();}}
+function go(page){state.page=page;state.diag=null;renderNav();render();if((page==="espace"||PROTECTED_PAGES.has(page))&&state.auth.status==="idle"){state.auth.status="loading";render();initEspace();}}
 function header(kicker,title,desc){return `<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">${kicker}</div><h2>${title}</h2><p>${desc}</p></div></div>`}
 function renderHome(){return `<section class="hero"><div><div class="eyebrow">TON COÉQUIPIER SUR CHAQUE INTER</div><h1>La fibre, en plus simple.</h1><p>Diagnostics guidés, outils de mesure, documentation et documents pratiques réunis dans un seul espace.</p><div class="row" style="margin-top:18px"><span class="tag">✓ Sans compte</span><span class="tag">✓ Mobile & ordinateur</span><span class="tag">✓ Essentiel hors ligne</span></div></div><div class="hero-mark">⌁</div></section>
 ${header("Accès rapide","Que souhaitez-vous faire ?","Choisissez un espace pour commencer.")}
@@ -125,7 +140,7 @@ ${header("Accès rapide","Que souhaitez-vous faire ?","Choisissez un espace pour
  ["safety","＋","Consulter la sécurité","Checklists et rappels de prévention terrain."]
 ].map(([id,ic,t,d])=>`<button class="tile" data-page="${id}"><span class="tile-ico">${ic}</span><span><b>${t}</b><small>${d}</small></span></button>`).join("")}</div>
 <div class="panel" style="margin-top:18px"><div class="row between"><h3>Un outil conçu pour tous</h3><span class="tag">Indépendant des opérateurs</span></div><p class="muted" style="margin:0">FiBro ne remplace pas les applications d'intervention, les consignes de l'employeur ni les procédures du gestionnaire d'infrastructure. Il complète le quotidien du technicien.</p></div>`}
-function renderDiagnostic(){if(!state.diag)return `${header("Diagnostic guidé","Quel problème rencontrez-vous ?","Sélectionnez la situation la plus proche de votre constat.")}<div class="grid">${diagnoses.map(d=>`<button class="tile" data-diag="${d.id}"><span class="tile-ico">◎</span><span><b>${d.title}</b><small>${d.desc}</small></span></button>`).join("")}</div><div class="callout" style="margin-top:16px">Le diagnostic fournit des pistes de vérification. Il ne constitue pas une expertise certifiée et ne remplace pas les procédures de l'opérateur ou du gestionnaire de réseau.</div>`;const d=diagnoses.find(x=>x.id===state.diag);if(state.diagStep<d.questions.length){const q=d.questions[state.diagStep];return `${header("Diagnostic guidé",d.title,d.desc)}<div class="panel"><div class="row between"><span class="tag">Étape ${state.diagStep+1} / ${d.questions.length}</span><button class="btn subtle" id="diagBack">← Retour</button></div><div class="steps">${d.questions.map((_,i)=>`<span class="step-dot ${i<=state.diagStep?"done":""}"></span>`).join("")}</div><h3>${q.q}</h3>${q.a.map(a=>`<label class="choice"><input type="radio" name="diagAnswer" value="${a.replaceAll('"','"')}"> ${a}</label>`).join("")}<div class="row between" style="margin-top:16px"><button class="btn" id="diagCancel">Annuler</button><button class="btn primary" id="diagNext">Continuer →</button></div></div>`}return `${header("Résultat du parcours","Pistes de vérification",d.title)}<div class="panel"><div class="tag success">Parcours terminé</div><h3 style="margin-top:12px">Vérifications recommandées</h3><ol>${d.advice.map(x=>`<li style="margin:9px 0">${x}</li>`).join("")}</ol><div class="callout">${d.caution}</div><h3 style="margin-top:18px">Vos réponses</h3>${d.questions.map((q,i)=>`<p><b>${q.q}</b><br><span class="muted">${state.diagAnswers[i]||"Non renseigné"}</span></p>`).join("")}<div class="row"><button class="btn primary" id="diagRestart">Nouveau diagnostic</button></div></div>`}
+function renderDiagnostic(){if(!state.diag)return `${header("Diagnostic guidé","Quel problème rencontrez-vous ?","Sélectionnez la situation la plus proche de votre constat.")}<div class="grid">${diagnoses.map(d=>`<button class="tile" data-diag="${d.id}"><span class="tile-ico">◎</span><span><b>${d.title}</b><small>${d.desc}</small></span></button>`).join("")}</div><div class="callout" style="margin-top:16px">Le diagnostic fournit des pistes de vérification. Il ne constitue pas une expertise certifiée et ne remplace pas les procédures de l'opérateur ou du gestionnaire de réseau.</div>`;const d=diagnoses.find(x=>x.id===state.diag);if(state.diagStep<d.questions.length){const q=d.questions[state.diagStep];return `${header("Diagnostic guidé",d.title,d.desc)}<div class="panel"><div class="row between"><span class="tag">Étape ${state.diagStep+1} / ${d.questions.length}</span><button class="btn subtle" id="diagBack">← Retour</button></div><div class="steps">${d.questions.map((_,i)=>`<span class="step-dot ${i<=state.diagStep?"done":""}"></span>`).join("")}</div><h3>${q.q}</h3>${q.a.map(a=>`<label class="choice"><input type="radio" name="diagAnswer" value="${a.replaceAll('"','&quot;')}"> ${a}</label>`).join("")}<div class="row between" style="margin-top:16px"><button class="btn" id="diagCancel">Annuler</button><button class="btn primary" id="diagNext">Continuer →</button></div></div>`}return `${header("Résultat du parcours","Pistes de vérification",d.title)}<div class="panel"><div class="tag success">Parcours terminé</div><h3 style="margin-top:12px">Vérifications recommandées</h3><ol>${d.advice.map(x=>`<li style="margin:9px 0">${x}</li>`).join("")}</ol><div class="callout">${d.caution}</div><h3 style="margin-top:18px">Vos réponses</h3>${d.questions.map((q,i)=>`<p><b>${q.q}</b><br><span class="muted">${state.diagAnswers[i]||"Non renseigné"}</span></p>`).join("")}<div class="row"><button class="btn primary" id="diagRestart">Nouveau diagnostic</button></div></div>`}
 function renderTools(){return `${header("Boîte à outils","Calculs et conversions","Calculs locaux, sans compte et sans connexion.")}<div class="grid three">
 <div class="panel"><h3>dBm vers mW</h3><div class="field"><label>Puissance (dBm)</label><input id="dbmIn" type="number" step="any" value="-20"></div><div class="result" id="dbmOut">0,01 mW</div></div>
 <div class="panel"><h3>mW vers dBm</h3><div class="field"><label>Puissance (mW)</label><input id="mwIn" type="number" min="0.000001" step="any" value="0.01"></div><div class="result" id="mwOut">-20 dBm</div></div>
@@ -134,8 +149,12 @@ function renderTools(){return `${header("Boîte à outils","Calculs et conversio
 <div class="panel"><h3>Budget optique simplifié</h3><div class="field"><label>Puissance émission (dBm)</label><input id="tx" type="number" step="any" value="3"></div><div class="field"><label>Pertes totales estimées (dB)</label><input id="losses" type="number" min="0" step="any" value="25"></div><div class="result" id="budgetOut">Réception estimée : -22 dBm</div></div>
 <div class="panel"><h3>Longueurs d'onde usuelles</h3><p class="muted">Repères indicatifs, selon technologie et architecture.</p><div class="check"><b>1310 nm</b><span class="muted">Transmission selon systèmes</span></div><div class="check"><b>1490 nm</b><span class="muted">Downstream GPON courant</span></div><div class="check"><b>1550 nm</b><span class="muted">Vidéo RF / mesure selon réseau</span></div><div class="check"><b>1577 nm</b><span class="muted">Downstream XGS-PON courant</span></div></div>
 </div><div class="panel"><h3>Code couleur — séquence courante 12 fibres</h3><div class="grid three">${["Bleu","Orange","Vert","Marron","Gris","Blanc","Rouge","Noir","Jaune","Violet","Rose","Turquoise"].map((c,i)=>`<div class="row"><span class="tag">${i+1}</span><b>${c}</b></div>`).join("")}</div><p class="muted" style="font-size:12px;margin-top:14px">Les conventions peuvent varier selon le câble et l'exploitant. Vérifiez toujours la documentation du fabricant.</p></div>`}
-function renderDocs(){const q=state.docSearch.toLowerCase();const list=docs.filter(d=>d.join(" ").toLowerCase().includes(q));return `${header("Base de connaissances","Documentation FTTH","Des fiches courtes pour retrouver les notions essentielles.")}<input class="search" id="docSearch" placeholder="Rechercher une notion, un équipement…" value="${state.docSearch.replaceAll('"','"')}"><div class="grid">${list.map((d,i)=>`<article class="doc-card"><span class="tag">${d[2]}</span><h3 style="margin-top:10px">${d[0]}</h3><p>${d[1]}</p><button class="btn subtle" data-doc="${docs.indexOf(d)}">Lire la fiche →</button></article>`).join("")||`<div class="empty">Aucune fiche trouvée.</div>`}</div><div id="docDetail"></div><p class="muted" style="font-size:11px;margin-top:18px">Documentation introductive. Les normes, consignes et caractéristiques doivent être confirmées dans les documents applicables à votre réseau.</p>`}
-function renderDocuments(){return `${header("Documents","Créer une fiche","Modèles universels à compléter. Aucun envoi automatique de données.")}<div class="grid">${[
+function renderDocs(){
+ if(!state.auth.user)return renderLockedSection("Documentation");
+ const q=state.docSearch.toLowerCase();const list=docs.filter(d=>d.join(" ").toLowerCase().includes(q));return `${header("Base de connaissances","Documentation FTTH","Des fiches courtes pour retrouver les notions essentielles.")}<input class="search" id="docSearch" placeholder="Rechercher une notion, un équipement…" value="${state.docSearch.replaceAll('"','&quot;')}"><div class="grid">${list.map((d,i)=>`<article class="doc-card"><span class="tag">${d[2]}</span><h3 style="margin-top:10px">${d[0]}</h3><p>${d[1]}</p><button class="btn subtle" data-doc="${docs.indexOf(d)}">Lire la fiche →</button></article>`).join("")||`<div class="empty">Aucune fiche trouvée.</div>`}</div><div id="docDetail"></div><p class="muted" style="font-size:11px;margin-top:18px">Documentation introductive. Les normes, consignes et caractéristiques doivent être confirmées dans les documents applicables à votre réseau.</p>`}
+function renderDocuments(){
+ if(!state.auth.user)return renderLockedSection("Documents");
+ return `${header("Documents","Créer une fiche","Modèles universels à compléter. Aucun envoi automatique de données.")}<div class="grid">${[
  ["refusal","Fiche de refus de travaux","Formaliser un blocage ou un refus."],
  ["failure","Compte rendu d'échec","Tracer une intervention non aboutie."],
  ["defect","Signalement défaut infrastructure","Décrire une anomalie réseau constatée."],
