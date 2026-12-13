@@ -1,6 +1,6 @@
 {
-  "name": "Fiber Assist — Assistant technicien fibre",
-  "short_name": "Fiber Assist",
+  "name": "FiBro — Ton coéquipier sur chaque inter",
+  "short_name": "FiBro",
   "description": "Outils, diagnostic, documentation et documents pour techniciens fibre optique.",
   "start_url": "./",
   "scope": "./",
@@ -10,9 +10,15 @@
   "lang": "fr",
   "icons": [
     {
-      "src": "assets/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any maskable"
     }
   ]

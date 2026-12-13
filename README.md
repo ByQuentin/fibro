@@ -1,4 +1,4 @@
-# Fiber Assist — V1
+# FiBro — V1
 
 Application web progressive (PWA) en français pour techniciens fibre optique.
 
@@ -38,4 +38,4 @@ Le fichier `index.html` peut aussi être ouvert directement pour tester les fonc
 - `app.js` : navigation, modules et logique métier.
 - `manifest.json` : métadonnées PWA.
 - `sw.js` : cache hors ligne.
-- `assets/icon.svg` : icône.
+- `assets/icon-192.png, assets/icon-512.png` : icône.
