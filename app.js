@@ -1,9 +1,56 @@
 const $ = (s, root=document) => root.querySelector(s);
 const $$ = (s, root=document) => [...root.querySelectorAll(s)];
-const state = {page:"home",theme:localStorage.getItem("fa-theme")||"light",diag:null,diagStep:0,diagAnswers:[],docSearch:""};
+const state = {page:"home",theme:localStorage.getItem("fa-theme")||"light",diag:null,diagStep:0,diagAnswers:[],docSearch:"",
+ auth:{status:"idle",view:"login",user:null,error:null,notice:null}};
 const nav = [
- ["home","⌂","Accueil"],["diagnostic","◎","Diagnostic"],["tools","▦","Outils"],["docs","▤","Documentation"],["documents","▧","Documents"],["safety","＋","Sécurité"]
+ ["home","⌂","Accueil"],["diagnostic","◎","Diagnostic"],["tools","▦","Outils"],["docs","▤","Documentation"],["documents","▧","Documents"],["safety","＋","Sécurité"],["espace","◐","Mon espace"]
 ];
+
+// --- Authentification Supabase (chargée seulement à l'usage) ---
+let supabaseClient = null;
+let supabaseLoading = null;
+function loadScriptOnce(src){
+ return new Promise((resolve,reject)=>{
+  if(document.querySelector(`script[src="${src}"]`)){resolve();return}
+  const s=document.createElement("script");s.src=src;s.onload=resolve;s.onerror=()=>reject(new Error("Chargement impossible"));document.head.appendChild(s);
+ });
+}
+async function ensureSupabase(){
+ if(supabaseClient) return supabaseClient;
+ if(supabaseLoading) return supabaseLoading;
+ supabaseLoading=(async()=>{
+  const cfg=window.FIBRO_CONFIG||{};
+  if(!cfg.SUPABASE_URL||cfg.SUPABASE_URL.includes("TON-PROJET")){throw new Error("config-missing")}
+  await loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js");
+  supabaseClient=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY);
+  supabaseClient.auth.onAuthStateChange((_evt,session)=>{state.auth.user=session?.user||null;if(state.page==="espace")render()});
+  return supabaseClient;
+ })();
+ return supabaseLoading;
+}
+function authErrorFr(err){
+ const m=(err&&err.message)||"";
+ if(/Invalid login credentials/i.test(m))return "E-mail ou mot de passe incorrect.";
+ if(/User already registered/i.test(m))return "Un compte existe déjà avec cet e-mail.";
+ if(/Password should be at least/i.test(m))return "Le mot de passe doit faire au moins 6 caractères.";
+ if(/Unable to validate email address/i.test(m))return "Adresse e-mail invalide.";
+ if(/config-missing/.test(m))return "Compte non configuré pour le moment. Réessayez plus tard.";
+ if(/Failed to fetch|NetworkError/i.test(m))return "Connexion impossible. Vérifiez votre réseau.";
+ return m||"Une erreur est survenue.";
+}
+async function initEspace(){
+ state.auth.error=null;
+ try{
+  const client=await ensureSupabase();
+  const {data}=await client.auth.getSession();
+  state.auth.user=data?.session?.user||null;
+  state.auth.status="ready";
+ }catch(e){
+  state.auth.status="error";
+  state.auth.error=authErrorFr(e);
+ }
+ if(state.page==="espace")render();
+}
 const diagnoses = [
  {id:"no-signal",title:"Absence totale de signal optique",desc:"Aucune puissance détectée au point de mesure.",questions:[
   {q:"Le signal est-il absent à la PTO ?",a:["Oui, aucune puissance détectée","Non, une puissance est mesurée"]},
@@ -65,7 +112,7 @@ const safety = [
 function setTheme(t){state.theme=t;document.documentElement.dataset.theme=t;localStorage.setItem("fa-theme",t);$("#themeBtn").textContent=t==="dark"?"☀":"☾";$("#themeBtn").setAttribute("aria-label",t==="dark"?"Passer au thème clair":"Passer au thème sombre");const meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.setAttribute("content",t==="dark"?"#101923":"#172b42");}
 function navHtml(cls=""){return nav.map(([id,ico,label])=>`<button class="nav-btn ${state.page===id?"active":""}" data-page="${id}"><span class="nav-ico">${ico}</span>${label}</button>`).join("")}
 function renderNav(){$("#sideNav").innerHTML=navHtml()+`<div class="sidebar-note">Version de démonstration V1<br>Contenus techniques à valider selon les procédures applicables.</div>`;$("#mobileNav").innerHTML=nav.map(([id,ico,label])=>`<button data-page="${id}" class="${state.page===id?"active":""}" aria-current="${state.page===id?"page":"false"}"><span>${ico}</span>${label}</button>`).join("");$$("[data-page]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.page)));}
-function go(page){state.page=page;state.diag=null;renderNav();render();}
+function go(page){state.page=page;state.diag=null;renderNav();render();if(page==="espace"&&state.auth.status==="idle"){state.auth.status="loading";render();initEspace();}}
 function header(kicker,title,desc){return `<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">${kicker}</div><h2>${title}</h2><p>${desc}</p></div></div>`}
 function renderHome(){return `<section class="hero"><div><div class="eyebrow">TON COÉQUIPIER SUR CHAQUE INTER</div><h1>La fibre, en plus simple.</h1><p>Diagnostics guidés, outils de mesure, documentation et documents pratiques réunis dans un seul espace.</p><div class="row" style="margin-top:18px"><span class="tag">✓ Sans compte</span><span class="tag">✓ Mobile & ordinateur</span><span class="tag">✓ Essentiel hors ligne</span></div></div><div class="hero-mark">⌁</div></section>
 ${header("Accès rapide","Que souhaitez-vous faire ?","Choisissez un espace pour commencer.")}
@@ -94,7 +141,36 @@ function renderDocuments(){return `${header("Documents","Créer une fiche","Mod�
  ["work","Compte rendu de travaux","Conserver les éléments essentiels d'une intervention."]
 ].map(([id,t,d])=>`<button class="tile" data-document="${id}"><span class="tile-ico">▧</span><span><b>${t}</b><small>${d}</small></span></button>`).join("")}</div><div id="documentForm"></div><div class="callout" style="margin-top:16px">Les fiches sont des supports génériques. Vérifiez qu'elles sont compatibles avec les exigences documentaires de votre employeur ou donneur d'ordre avant utilisation officielle.</div>`}
 function renderSafety(){return `${header("Prévention","Sécurité terrain","Rappels généraux : la procédure de votre employeur et l'évaluation des risques du site restent prioritaires.")}<div class="grid">${safety.map((s,i)=>`<article class="doc-card"><span class="tag">Fiche ${String(i+1).padStart(2,"0")}</span><h3 style="margin-top:10px">${s[0]}</h3><p>${s[1]}</p><button class="btn subtle" data-safety="${i}">Ouvrir la checklist</button></article>`).join("")}</div><div id="safetyDetail"></div>`}
-function render(){const v=$("#view");const pages={home:renderHome,diagnostic:renderDiagnostic,tools:renderTools,docs:renderDocs,documents:renderDocuments,safety:renderSafety};v.innerHTML=(pages[state.page]||renderHome)();bindPage();}
+function renderEspace(){
+ const a=state.auth;
+ if(a.status==="loading"||a.status==="idle")return `${header("Mon espace","Mon espace","Chargement…")}<div class="panel"><p class="muted">Connexion au service en cours…</p></div>`;
+ if(a.status==="error"&&!a.user)return `${header("Mon espace","Mon espace","Le compte n'est pas disponible pour le moment.")}<div class="panel"><div class="callout">${a.error}</div><button class="btn" id="espaceRetry" style="margin-top:12px">Réessayer</button></div>`;
+ if(a.user){
+  return `${header("Mon espace","Bonjour","Votre compte FiBro.")}<div class="panel"><div class="row between"><div><b>${a.user.email}</b><div class="muted" style="font-size:12px;margin-top:3px">Connecté</div></div><button class="btn" id="logoutBtn">Se déconnecter</button></div></div>
+<div class="grid three">
+<div class="panel"><h3>Favoris</h3><p class="muted">Vos outils et fiches épinglés apparaîtront ici.</p></div>
+<div class="panel"><h3>Documents sauvegardés</h3><p class="muted">Bientôt disponible.</p></div>
+<div class="panel"><h3>Abonnement Premium</h3><p class="muted">Aucun abonnement actif.</p><span class="tag">Gratuit</span></div>
+</div>`;
+ }
+ const isSignup=a.view==="signup";
+ const isForgot=a.view==="forgot";
+ return `${header("Mon espace","Accéder à mon compte","Créez un compte pour retrouver vos favoris et vos documents sauvegardés.")}
+<div class="panel">
+${!isForgot?`<div class="row" style="margin-bottom:16px">
+ <button class="btn ${!isSignup?"primary":"subtle"}" id="tabLogin" style="flex:1">Connexion</button>
+ <button class="btn ${isSignup?"primary":"subtle"}" id="tabSignup" style="flex:1">Créer un compte</button>
+</div>`:`<div class="row between" style="margin-bottom:10px"><b>Réinitialiser le mot de passe</b><button class="btn subtle" id="backLogin">← Retour</button></div>`}
+${a.error?`<div class="callout" style="margin-bottom:14px">${a.error}</div>`:""}
+${a.notice?`<div class="callout" style="border-color:color-mix(in srgb,var(--good) 40%,var(--line));margin-bottom:14px">${a.notice}</div>`:""}
+<div class="field"><label>Adresse e-mail</label><input id="authEmail" type="email" autocomplete="email" placeholder="vous@exemple.fr"></div>
+${!isForgot?`<div class="field"><label>Mot de passe</label><input id="authPassword" type="password" autocomplete="${isSignup?"new-password":"current-password"}" placeholder="6 caractères minimum"></div>`:""}
+<button class="btn primary" id="authSubmit" style="width:100%;margin-top:4px">${isForgot?"Envoyer le lien":isSignup?"Créer mon compte":"Se connecter"}</button>
+${!isForgot&&!isSignup?`<button class="btn subtle" id="forgotLink" style="width:100%;margin-top:8px">Mot de passe oublié ?</button>`:""}
+</div>
+<div class="callout">Les fonctions gratuites restent utilisables sans compte. Un compte sert uniquement à retrouver vos favoris, vos documents sauvegardés et votre abonnement Premium.</div>`;
+}
+function render(){const v=$("#view");const pages={home:renderHome,diagnostic:renderDiagnostic,tools:renderTools,docs:renderDocs,documents:renderDocuments,safety:renderSafety,espace:renderEspace};v.innerHTML=(pages[state.page]||renderHome)();bindPage();}
 function bindPage(){
  $$("[data-page]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.page)));
  $$("[data-diag]").forEach(b=>b.addEventListener("click",()=>{state.diag=b.dataset.diag;state.diagStep=0;state.diagAnswers=[];render()}));
@@ -114,6 +190,35 @@ function bindPage(){
  $$("[data-doc]").forEach(b=>b.addEventListener("click",()=>{const d=docs[Number(b.dataset.doc)];$("#docDetail").innerHTML=`<div class="panel" style="margin-top:16px"><div class="row between"><span class="tag">${d[2]}</span><button class="btn" id="closeDoc">Fermer</button></div><h3>${d[0]}</h3><p>${d[3]}</p><div class="result">${d[4]}</div></div>`;$("#closeDoc").onclick=()=>$("#docDetail").innerHTML=""}));
  $$("[data-document]").forEach(b=>b.addEventListener("click",()=>documentForm(b.dataset.document)));
  $$("[data-safety]").forEach(b=>b.addEventListener("click",()=>safetyForm(Number(b.dataset.safety))));
+ $("#espaceRetry")?.addEventListener("click",()=>{state.auth.status="loading";state.auth.error=null;render();initEspace()});
+ $("#tabLogin")?.addEventListener("click",()=>{state.auth.view="login";state.auth.error=null;state.auth.notice=null;render()});
+ $("#tabSignup")?.addEventListener("click",()=>{state.auth.view="signup";state.auth.error=null;state.auth.notice=null;render()});
+ $("#forgotLink")?.addEventListener("click",()=>{state.auth.view="forgot";state.auth.error=null;state.auth.notice=null;render()});
+ $("#backLogin")?.addEventListener("click",()=>{state.auth.view="login";state.auth.error=null;state.auth.notice=null;render()});
+ $("#logoutBtn")?.addEventListener("click",async()=>{const client=await ensureSupabase().catch(()=>null);await client?.auth.signOut();state.auth.user=null;render()});
+ $("#authSubmit")?.addEventListener("click",async(e)=>{
+  const btn=e.currentTarget;const email=$("#authEmail")?.value.trim();const password=$("#authPassword")?.value;
+  if(!email){state.auth.error="Indiquez votre adresse e-mail.";render();return}
+  if(state.auth.view!=="forgot"&&(!password||password.length<6)){state.auth.error="Le mot de passe doit faire au moins 6 caractères.";render();return}
+  btn.disabled=true;btn.textContent="Veuillez patienter…";
+  try{
+   const client=await ensureSupabase();
+   if(state.auth.view==="signup"){
+    const {error}=await client.auth.signUp({email,password});
+    if(error)throw error;
+    state.auth.view="login";state.auth.error=null;state.auth.notice="Compte créé. Vérifiez vos e-mails si une confirmation est demandée, puis connectez-vous.";
+   }else if(state.auth.view==="forgot"){
+    const {error}=await client.auth.resetPasswordForEmail(email);
+    if(error)throw error;
+    state.auth.error=null;state.auth.notice="Si un compte existe avec cet e-mail, un lien de réinitialisation a été envoyé.";state.auth.view="login";
+   }else{
+    const {data,error}=await client.auth.signInWithPassword({email,password});
+    if(error)throw error;
+    state.auth.user=data.user;state.auth.error=null;state.auth.notice=null;
+   }
+  }catch(err){state.auth.error=authErrorFr(err)}
+  render();
+ });
 }
 const docTypes={refusal:["Fiche de refus de travaux","Motif du refus","Commentaires et circonstances"],failure:["Compte rendu d'échec","Motif de l'échec","Constatations et actions réalisées"],defect:["Signalement de défaut d'infrastructure","Nature du défaut","Localisation et description détaillée"],work:["Compte rendu de travaux","Nature des travaux","Travaux réalisés et observations"]};
 function documentForm(type){const d=docTypes[type];$("#documentForm").innerHTML=`<div class="panel" id="docPrintable" style="margin-top:18px"><div class="row between"><div><span class="tag">Modèle universel</span><h3 style="margin:8px 0 0">${d[0]}</h3></div><button class="btn" id="closeForm">Fermer</button></div><div class="form-grid"><div class="field"><label>Nom du technicien</label><input id="fTech" placeholder="Nom / prénom"></div><div class="field"><label>Date</label><input id="fDate" type="date" value="${new Date().toISOString().slice(0,10)}"></div><div class="field"><label>Référence intervention (facultatif)</label><input id="fRef" placeholder="Référence interne"></div><div class="field"><label>Commune / lieu</label><input id="fPlace" placeholder="Lieu de l'intervention"></div><div class="field"><label>${d[1]}</label><select id="fReason"><option value="">Sélectionner…</option>${(type==="refusal"?["Infrastructure inaccessible","Fourreau obstrué","Absence de continuité","Accès ou autorisation impossible","Risque identifié","Refus du client / propriétaire","Autre"]:type==="failure"?["Échec de raccordement","Défaut de continuité","Signal optique absent","Signal hors spécification","Accès impossible","Autre"]:type==="defect"?["Câble endommagé","Boîtier détérioré","Chambre / regard dégradé","PBO inaccessible","Défaut de cheminement","Autre"]:["Raccordement client","Reprise de connectique","Remise en conformité","Contrôle / mesure","Autre"]).map(x=>`<option>${x}</option>`).join("")}</select></div><div class="field"><label>Point réseau concerné</label><input id="fPoint" placeholder="NRO / PM / PBO / PTO…"></div></div><div class="field"><label>${d[2]}</label><textarea id="fDetails" placeholder="Décrire les faits, les vérifications et les mesures utiles…"></textarea></div><div class="field"><label>Mesures / valeurs relevées (facultatif)</label><textarea id="fMeasures" placeholder="Ex. : puissance mesurée, longueur, appareil utilisé…"></textarea></div><div class="field"><label>Suite donnée / action demandée</label><textarea id="fAction" placeholder="Action à prévoir, service à solliciter, réserves…"></textarea></div><div class="row"><button class="btn primary" id="clearDoc">Effacer la fiche</button></div></div>`;

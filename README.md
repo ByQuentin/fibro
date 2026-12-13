@@ -9,6 +9,15 @@ Le service worker et l'installation PWA nécessitent un serveur HTTP local. Depu
 
 Le fichier `index.html` peut aussi être ouvert directement pour tester les fonctions principales, mais le mode hors connexion/PWA ne sera pas actif.
 
+## Configuration du compte utilisateur (Supabase)
+La rubrique « Mon espace » utilise Supabase pour l'authentification (e-mail / mot de passe).
+1. Créer un projet sur [supabase.com](https://supabase.com).
+2. Authentication → Providers : l'inscription par e-mail/mot de passe est activée par défaut.
+3. Authentication → URL Configuration : renseigner l'URL du site déployé (ex. `https://tonpseudo.github.io/ton-depot/`) pour que les liens envoyés par e-mail (confirmation, réinitialisation) redirigent correctement.
+4. Project Settings → API : copier l'« URL » du projet et la clé « anon public ».
+5. Ouvrir `config.js` et remplacer `SUPABASE_URL` et `SUPABASE_ANON_KEY` par ces valeurs.
+Tant que `config.js` garde ses valeurs par défaut, la page affiche un message « compte non disponible » mais le reste de l'application (diagnostic, outils, documentation, documents, sécurité) continue de fonctionner normalement, y compris hors ligne.
+
 ## Déploiement GitHub Pages
 1. Créer un dépôt GitHub.
 2. Ajouter le contenu de ce dossier à la racine.
@@ -24,6 +33,7 @@ Le fichier `index.html` peut aussi être ouvert directement pour tester les fonc
 - 4 modèles universels de documents avec impression / enregistrement PDF via le navigateur.
 - 6 fiches de prévention et checklists.
 - PWA et cache hors ligne des fichiers de l'application.
+- Mon espace : création de compte, connexion, réinitialisation de mot de passe (Supabase).
 
 ## Limites et précautions
 - Aucun compte utilisateur, backend, synchronisation ou abonnement n'est activé dans cette V1.
@@ -36,6 +46,7 @@ Le fichier `index.html` peut aussi être ouvert directement pour tester les fonc
 ## Structure
 - `index.html` : structure et styles.
 - `app.js` : navigation, modules et logique métier.
+- `config.js` : clés publiques Supabase (à compléter, voir ci-dessus).
 - `manifest.json` : métadonnées PWA.
 - `sw.js` : cache hors ligne.
 - `assets/icon-192.png, assets/icon-512.png` : icône.
