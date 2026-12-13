@@ -1,49 +1,55 @@
-const CACHE = "fibro-v8";
-const ASSETS = [
+const CACHE_NAME = "fibro-v9";
+const CORE_ASSETS = [
   "./",
   "./index.html",
   "./admin.html",
   "./legal.html",
-  "./styles.css",
+  "./config.js",
   "./app.js",
   "./admin.js",
-  "./config.js",
-  "./manifest.webmanifest"
+  "./manifest.json",
+  "./assets/icon-192.png"
 ];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS))
   );
+  self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+      );
+      await self.clients.claim();
+    })()
   );
 });
 
 self.addEventListener("fetch", (event) => {
-  if (event.request.method !== "GET") return;
-  const url = new URL(event.request.url);
+  const req = event.request;
+  if (req.method !== "GET") return;
+
+  const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request)
-        .then((response) => {
-          if (!response || response.status !== 200 || response.type !== "basic") {
-            return response;
-          }
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {});
-          return response;
-        })
-        .catch(() => cached);
-    })
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      try {
+        const fresh = await fetch(new Request(req, { cache: "no-store" }));
+        if (fresh && fresh.ok) {
+          cache.put(req, fresh.clone());
+        }
+        return fresh;
+      } catch (_) {
+        const cached = await cache.match(req);
+        return cached || caches.match("./index.html");
+      }
+    })()
   );
 });

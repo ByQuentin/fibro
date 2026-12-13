@@ -705,3 +705,22 @@ function bindEvents() {
 $("#admThemeBtn")?.addEventListener("click", () => setTheme(state.theme === "dark" ? "light" : "dark"));
 setTheme(state.theme);
 initAdmin();
+
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
+  });
+
+  window.addEventListener("load", async () => {
+    try {
+      const reg = await navigator.serviceWorker.register("./sw.js");
+      reg.update();
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") reg.update();
+      });
+    } catch (_) {}
+  });
+}
