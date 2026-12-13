@@ -96,8 +96,7 @@ function escHtml(v) {
     .replaceAll("&", "&")
     .replaceAll("<", "<")
     .replaceAll(">", ">")
-.replaceAll('"', "&quot;");
-}
+.replaceAll('"', "&quot;");}
 
 function setTheme(t) {
   state.theme = t;
@@ -108,6 +107,8 @@ function setTheme(t) {
     btn.textContent = t === "dark" ? "☀" : "☾";
     btn.setAttribute("aria-label", t === "dark" ? "Passer au thème clair" : "Passer au thème sombre");
   }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", t === "dark" ? "#101923" : "#172b42");
 }
 
 function withTimeout(promise, ms = 4000, label = "network-timeout") {
@@ -184,6 +185,7 @@ async function ensureSupabase() {
           state.isAdmin = false;
           state.activeModule = null;
           state.editingId = null;
+          state.pendingAction = null;
           state.users = [];
           state.usersLoaded = false;
         }
