@@ -149,6 +149,8 @@ const state = {
   user: null,
   isAdmin: false,
   activeModule: "templates",
+  tplFormOpen: false,
+  diagFormOpen: false,
   profiles: [],
   templates: [],
   diagnostics: [],
@@ -165,7 +167,8 @@ function escHtml(v) {
     .replaceAll("&", "&")
     .replaceAll("<", "<")
     .replaceAll(">", ">")
-.replaceAll('"', "&quot;");}
+.replaceAll('"', "&quot;");
+}
 
 function setTheme(t) {
   state.theme = t;
@@ -333,18 +336,19 @@ async function loadAllAdminData() {
   render();
 }
 
-function renderModuleTabs() {
-  const tabs = [
-    ["templates", "Modèles de fiches"],
-    ["diagnostics", "Diagnostics"],
-    ["users", "Utilisateurs"]
+function renderModuleBar() {
+  const modules = [
+    ["templates", "Modèles de fiches", `${state.templates.length} modèle(s)`],
+    ["diagnostics", "Diagnostics", `${state.diagnostics.length} parcours`],
+    ["users", "Utilisateurs", `${state.profiles.length} compte(s)`]
   ];
   return (
-    '<div class="module-tabs">' +
-    tabs
+    '<div class="module-bar">' +
+    modules
       .map(
-        ([id, label]) =>
-          `<button class="tab-btn ${state.activeModule === id ? "active" : ""}" data-module="${id}" type="button">${label}</button>`
+        ([id, title, sub]) =>
+          `<button class="module-btn ${state.activeModule === id ? "active" : ""}" data-module="${id}" type="button">` +
+          `<b>${title}</b><small>${sub}</small></button>`
       )
       .join("") +
     "</div>"
@@ -353,100 +357,118 @@ function renderModuleTabs() {
 
 function renderTemplatesModule() {
   const editingTpl = state.templates.find((t) => String(t.id) === String(state.editingTemplateId)) || null;
+  const showForm = state.tplFormOpen || Boolean(editingTpl);
   const reasonsText = editingTpl ? normalizeReasons(editingTpl.reasons).join("\n") : "";
+
+  const formHtml = showForm
+    ? '<div class="item-card" style="background:var(--surface);margin-top:16px">' +
+      `<h3>${editingTpl ? "Modifier le modèle" : "Nouveau modèle de fiche"}</h3>` +
+      '<div class="form-grid">' +
+      `<div class="field"><label>Titre</label><input id="tplTitle" value="${escHtml(editingTpl?.title || "")}" placeholder="Ex. Fiche d'intervention"></div>` +
+      `<div class="field"><label>Ordre</label><input id="tplOrder" type="number" value="${escHtml(editingTpl?.sort_order ?? state.templates.length + 1)}"></div>` +
+      `<div class="field"><label>Libellé du motif</label><input id="tplReasonLabel" value="${escHtml(editingTpl?.reason_label || "Motif")}"></div>` +
+      `<div class="field"><label>Libellé des détails</label><input id="tplDetailsLabel" value="${escHtml(editingTpl?.details_label || "Description et observations")}"></div>` +
+      "</div>" +
+      `<div class="field"><label>Description courte</label><input id="tplDesc" value="${escHtml(editingTpl?.description || "")}" placeholder="À quoi sert cette fiche"></div>` +
+      `<div class="field"><label>Liste des motifs (1 par ligne)</label><textarea id="tplReasons" rows="4" placeholder="Motif 1
+Motif 2
+Autre">${escHtml(reasonsText)}</textarea></div>` +
+      '<div class="row">' +
+      `<button class="btn primary" id="saveTplBtn" type="button">${editingTpl ? "Enregistrer" : "Créer le modèle"}</button>` +
+      '<button class="btn subtle" id="closeTplFormBtn" type="button">Fermer</button>' +
+      "</div></div>"
+    : "";
 
   return (
     '<div class="panel" style="margin-top:16px">' +
-    '<div class="row between"><div><span class="tag">Module • Modèles</span><h3 style="margin:8px 0 4px">Modèles de documents</h3><p class="muted" style="margin:0">Créez, modifiez ou supprimez les modèles proposés dans la rubrique Documents.</p></div></div>' +
+    '<div class="row between">' +
+    '<div><span class="tag">Module actif • Modèles</span><h3 style="margin:8px 0 4px">Modèles de documents</h3><p class="muted" style="margin:0">Gérez les fiches disponibles dans la rubrique Documents.</p></div>' +
+    `<button class="btn primary" id="openTplFormBtn" type="button">${showForm ? "Formulaire ouvert" : "+ Nouveau modèle"}</button>` +
+    "</div>" +
+    formHtml +
     (state.templates.length
       ? state.templates
           .map(
             (t, idx) =>
-              '<div class="panel" style="margin-top:12px"><div class="row between">' +
+              '<div class="item-card"><div class="row between">' +
               `<div><b>${idx + 1}. ${escHtml(t.title)}</b><div class="muted" style="font-size:12px;margin-top:3px">${escHtml(t.description || "")}</div></div>` +
               '<div class="row">' +
-              `<button class="btn subtle" data-edit-tpl="${escHtml(t.id)}" type="button">Modifier</button>` +
-              `<button class="btn" data-del-tpl="${escHtml(t.id)}" type="button">Supprimer</button>` +
+              `<button class="btn" data-edit-tpl="${escHtml(t.id)}" type="button">Modifier</button>` +
+              `<button class="btn danger" data-del-tpl="${escHtml(t.id)}" type="button">Supprimer</button>` +
               "</div></div></div>"
           )
           .join("")
-      : '<p class="muted" style="margin-top:12px">Aucun modèle personnalisé en base pour le moment.</p>') +
-    '<div class="panel" style="margin-top:16px">' +
-    `<h3>${editingTpl ? "Modifier le modèle" : "Nouveau modèle de fiche"}</h3>` +
-    '<div class="form-grid">' +
-    `<div class="field"><label>Titre</label><input id="tplTitle" value="${escHtml(editingTpl?.title || "")}" placeholder="Ex. Fiche d'intervention"></div>` +
-    `<div class="field"><label>Ordre</label><input id="tplOrder" type="number" value="${escHtml(editingTpl?.sort_order ?? state.templates.length + 1)}"></div>` +
-    `<div class="field"><label>Libellé du motif</label><input id="tplReasonLabel" value="${escHtml(editingTpl?.reason_label || "Motif")}"></div>` +
-    `<div class="field"><label>Libellé des détails</label><input id="tplDetailsLabel" value="${escHtml(editingTpl?.details_label || "Description et observations")}"></div>` +
-    "</div>" +
-    `<div class="field"><label>Description courte</label><input id="tplDesc" value="${escHtml(editingTpl?.description || "")}" placeholder="À quoi sert cette fiche"></div>` +
-    `<div class="field"><label>Liste des motifs (1 par ligne)</label><textarea id="tplReasons" rows="4" placeholder="Motif 1
-Motif 2
-Autre">${escHtml(reasonsText)}</textarea></div>` +
-    '<div class="row">' +
-    `<button class="btn primary" id="saveTplBtn" type="button">${editingTpl ? "Enregistrer" : "Ajouter le modèle"}</button>` +
-    (editingTpl ? '<button class="btn subtle" id="cancelTplBtn" type="button">Annuler</button>' : "") +
-    "</div></div></div>"
+      : '<p class="muted" style="margin-top:14px">Aucun modèle personnalisé enregistré pour le moment.</p>') +
+    "</div>"
   );
 }
 
 function renderDiagnosticsModule() {
   const editingDiag = state.diagnostics.find((d) => String(d.id) === String(state.editingDiagId)) || null;
+  const showForm = state.diagFormOpen || Boolean(editingDiag);
   const adviceText = editingDiag && Array.isArray(editingDiag.advice) ? editingDiag.advice.join("\n") : "";
   const questionsText = editingDiag ? formatQuestionsForTextarea(editingDiag.questions) : "";
 
-  return (
-    '<div class="panel" style="margin-top:16px">' +
-    '<div class="row between">' +
-    '<div><span class="tag">Module • Diagnostics</span><h3 style="margin:8px 0 4px">Gestion des diagnostics</h3><p class="muted" style="margin:0">Ajoutez, modifiez ou supprimez les parcours de diagnostic de l\'application.</p></div>' +
-    '<button class="btn subtle" id="seedDiagsBtn" type="button">Importer les diagnostics par défaut</button>' +
-    "</div>" +
-    (state.diagnostics.length
-      ? state.diagnostics
-          .map((d, idx) => {
-            const qCount = Array.isArray(d.questions) ? d.questions.length : 0;
-            return (
-              '<div class="panel" style="margin-top:12px"><div class="row between">' +
-              `<div><b>${idx + 1}. ${escHtml(d.title)}</b><div class="muted" style="font-size:12px;margin-top:3px">${escHtml(d.description || "")} • ${qCount} étape(s)</div></div>` +
-              '<div class="row">' +
-              `<button class="btn subtle" data-edit-diag="${escHtml(d.id)}" type="button">Modifier</button>` +
-              `<button class="btn" data-del-diag="${escHtml(d.id)}" type="button">Supprimer</button>` +
-              "</div></div></div>"
-            );
-          })
-          .join("")
-      : '<p class="muted" style="margin-top:12px">Aucun diagnostic en base. Cliquez sur <b>Importer les diagnostics par défaut</b> ou créez-en un ci-dessous.</p>') +
-    '<div class="panel" style="margin-top:16px">' +
-    `<h3>${editingDiag ? "Modifier le diagnostic" : "Ajouter un diagnostic"}</h3>` +
-    '<div class="form-grid">' +
-    `<div class="field"><label>Identifiant (slug)</label><input id="diagId" value="${escHtml(editingDiag?.id || "")}" ${editingDiag ? "readonly" : ""} placeholder="ex. signal-faible-pbo"></div>` +
-    `<div class="field"><label>Ordre d'affichage</label><input id="diagOrder" type="number" value="${escHtml(editingDiag?.sort_order ?? state.diagnostics.length + 1)}"></div>` +
-    "</div>" +
-    `<div class="field"><label>Titre du diagnostic</label><input id="diagTitle" value="${escHtml(editingDiag?.title || "")}" placeholder="Ex. Puissance faible au PBO"></div>` +
-    `<div class="field"><label>Description courte</label><input id="diagDesc" value="${escHtml(editingDiag?.description || "")}" placeholder="Ex. Écart de signal relevé sur le point de branchement"></div>` +
-    '<div class="field"><label>Questions et choix de réponse (1 question suivie de lignes "- Choix", bloc vide entre chaque question)</label>' +
-    `<textarea id="diagQuestions" rows="6" placeholder="Le signal est-il présent en amont ?
+  const formHtml = showForm
+    ? '<div class="item-card" style="background:var(--surface);margin-top:16px">' +
+      `<h3>${editingDiag ? "Modifier le diagnostic" : "Nouveau diagnostic"}</h3>` +
+      '<div class="form-grid">' +
+      `<div class="field"><label>Identifiant (slug)</label><input id="diagId" value="${escHtml(editingDiag?.id || "")}" ${editingDiag ? "readonly" : ""} placeholder="ex. signal-faible-pbo"></div>` +
+      `<div class="field"><label>Ordre d'affichage</label><input id="diagOrder" type="number" value="${escHtml(editingDiag?.sort_order ?? state.diagnostics.length + 1)}"></div>` +
+      "</div>" +
+      `<div class="field"><label>Titre du diagnostic</label><input id="diagTitle" value="${escHtml(editingDiag?.title || "")}" placeholder="Ex. Puissance faible au PBO"></div>` +
+      `<div class="field"><label>Description courte</label><input id="diagDesc" value="${escHtml(editingDiag?.description || "")}" placeholder="Ex. Écart de signal relevé sur le point de branchement"></div>` +
+      '<div class="field"><label>Questions et choix de réponse (1 question suivie de lignes "- Choix", bloc vide entre chaque question)</label>' +
+      `<textarea id="diagQuestions" rows="6" placeholder="Le signal est-il présent en amont ?
 - Oui
 - Non
 
 Les connecteurs ont-ils été nettoyés ?
 - Oui
 - Non">${escHtml(questionsText)}</textarea></div>` +
-    '<div class="field"><label>Vérifications / conseils (1 ligne par conseil)</label>' +
-    `<textarea id="diagAdvice" rows="4" placeholder="Vérifier la propreté des connecteurs
+      '<div class="field"><label>Vérifications / conseils (1 ligne par conseil)</label>' +
+      `<textarea id="diagAdvice" rows="4" placeholder="Vérifier la propreté des connecteurs
 Contrôler le rayon de courbure">${escHtml(adviceText)}</textarea></div>` +
-    `<div class="field"><label>Mise en garde / vigilance</label><input id="diagCaution" value="${escHtml(editingDiag?.caution || "")}" placeholder="Ex. Respecter les règles de sécurité optique et la procédure exploitant."></div>` +
+      `<div class="field"><label>Mise en garde / vigilance</label><input id="diagCaution" value="${escHtml(editingDiag?.caution || "")}" placeholder="Ex. Respecter les règles de sécurité optique et la procédure exploitant."></div>` +
+      '<div class="row">' +
+      `<button class="btn primary" id="saveDiagBtn" type="button">${editingDiag ? "Enregistrer" : "Créer le diagnostic"}</button>` +
+      '<button class="btn subtle" id="closeDiagFormBtn" type="button">Fermer</button>' +
+      "</div></div>"
+    : "";
+
+  return (
+    '<div class="panel" style="margin-top:16px">' +
+    '<div class="row between">' +
+    '<div><span class="tag">Module actif • Diagnostics</span><h3 style="margin:8px 0 4px">Parcours de diagnostic</h3><p class="muted" style="margin:0">Ajoutez, modifiez ou supprimez les diagnostics guidés.</p></div>' +
     '<div class="row">' +
-    `<button class="btn primary" id="saveDiagBtn" type="button">${editingDiag ? "Enregistrer les modifications" : "Ajouter le diagnostic"}</button>` +
-    (editingDiag ? '<button class="btn subtle" id="cancelDiagBtn" type="button">Annuler</button>' : "") +
-    "</div></div></div>"
+    '<button class="btn subtle" id="seedDiagsBtn" type="button">Importer les défauts</button>' +
+    `<button class="btn primary" id="openDiagFormBtn" type="button">${showForm ? "Formulaire ouvert" : "+ Nouveau diagnostic"}</button>` +
+    "</div></div>" +
+    formHtml +
+    (state.diagnostics.length
+      ? state.diagnostics
+          .map((d, idx) => {
+            const qCount = Array.isArray(d.questions) ? d.questions.length : 0;
+            return (
+              '<div class="item-card"><div class="row between">' +
+              `<div><b>${idx + 1}. ${escHtml(d.title)}</b><div class="muted" style="font-size:12px;margin-top:3px">${escHtml(d.description || "")} • ${qCount} étape(s)</div></div>` +
+              '<div class="row">' +
+              `<button class="btn" data-edit-diag="${escHtml(d.id)}" type="button">Modifier</button>` +
+              `<button class="btn danger" data-del-diag="${escHtml(d.id)}" type="button">Supprimer</button>` +
+              "</div></div></div>"
+            );
+          })
+          .join("")
+      : '<p class="muted" style="margin-top:14px">Aucun diagnostic en base. Cliquez sur <b>Importer les défauts</b> ou <b>+ Nouveau diagnostic</b>.</p>') +
+    "</div>"
   );
 }
 
 function renderUsersModule() {
   return (
     '<div class="panel" style="margin-top:16px">' +
-    '<span class="tag">Module • Utilisateurs</span><h3 style="margin:8px 0 4px">Comptes inscrits</h3>' +
+    '<span class="tag">Module actif • Utilisateurs</span><h3 style="margin:8px 0 4px">Comptes inscrits</h3>' +
+    '<p class="muted" style="margin:0 0 10px">Liste des profils enregistrés dans l\'application.</p>' +
     (state.profiles.length
       ? state.profiles
           .map(
@@ -474,7 +496,7 @@ function render() {
 
   if (!state.user) {
     view.innerHTML =
-      '<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">Administration</div><h2>Connexion administrateur</h2><p>Connectez-vous avec un compte administrateur pour accéder aux modules.</p></div></div>' +
+      '<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">Administration</div><h2>Connexion administrateur</h2><p>Connectez-vous avec un compte administrateur pour ouvrir les modules.</p></div></div>' +
       '<div class="panel">' +
       (state.message ? `<div class="callout" style="margin-bottom:14px">${escHtml(state.message)}</div>` : "") +
       '<div class="field"><label>Adresse e-mail</label><input id="admEmail" type="email" autocomplete="email" placeholder="admin@exemple.fr"></div>' +
@@ -525,12 +547,12 @@ function render() {
   }
 
   view.innerHTML =
-    '<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">Administration</div><h2>Tableau de gestion FiBro</h2><p>Sélectionnez un module pour l\'ouvrir.</p></div></div>' +
+    '<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">Administration</div><h2>Tableau de gestion FiBro</h2><p>Cliquez sur un module pour l\'ouvrir.</p></div></div>' +
     '<div class="panel"><div class="row between">' +
     `<div><b>${escHtml(state.user.email)}</b><div class="muted" style="font-size:12px">Administrateur connecté</div></div>` +
     '<button class="btn" id="admLogoutBtn" type="button">Se déconnecter</button>' +
     "</div>" +
-    renderModuleTabs() +
+    renderModuleBar() +
     "</div>" +
     (state.message
       ? `<div class="callout" style="margin-top:14px">${escHtml(state.message)}</div>`
@@ -558,16 +580,24 @@ function bindAdminEvents() {
     render();
   });
 
+  $("#openTplFormBtn")?.addEventListener("click", () => {
+    state.editingTemplateId = null;
+    state.tplFormOpen = true;
+    render();
+  });
+
+  $("#closeTplFormBtn")?.addEventListener("click", () => {
+    state.editingTemplateId = null;
+    state.tplFormOpen = false;
+    render();
+  });
+
   document.querySelectorAll("[data-edit-tpl]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.editingTemplateId = btn.dataset.editTpl;
+      state.tplFormOpen = true;
       render();
     });
-  });
-
-  $("#cancelTplBtn")?.addEventListener("click", () => {
-    state.editingTemplateId = null;
-    render();
   });
 
   document.querySelectorAll("[data-del-tpl]").forEach((btn) => {
@@ -577,7 +607,10 @@ function bindAdminEvents() {
         const client = await ensureSupabase();
         const { error } = await client.from("document_templates").delete().eq("id", btn.dataset.delTpl);
         if (error) throw error;
-        if (String(state.editingTemplateId) === String(btn.dataset.delTpl)) state.editingTemplateId = null;
+        if (String(state.editingTemplateId) === String(btn.dataset.delTpl)) {
+          state.editingTemplateId = null;
+          state.tplFormOpen = false;
+        }
         state.message = "Modèle supprimé.";
         await loadAllAdminData();
       } catch (err) {
@@ -612,6 +645,7 @@ function bindAdminEvents() {
       const { error } = await query;
       if (error) throw error;
       state.editingTemplateId = null;
+      state.tplFormOpen = false;
       state.message = "Modèle enregistré.";
       await loadAllAdminData();
     } catch (err) {
@@ -620,16 +654,24 @@ function bindAdminEvents() {
     }
   });
 
+  $("#openDiagFormBtn")?.addEventListener("click", () => {
+    state.editingDiagId = null;
+    state.diagFormOpen = true;
+    render();
+  });
+
+  $("#closeDiagFormBtn")?.addEventListener("click", () => {
+    state.editingDiagId = null;
+    state.diagFormOpen = false;
+    render();
+  });
+
   document.querySelectorAll("[data-edit-diag]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.editingDiagId = btn.dataset.editDiag;
+      state.diagFormOpen = true;
       render();
     });
-  });
-
-  $("#cancelDiagBtn")?.addEventListener("click", () => {
-    state.editingDiagId = null;
-    render();
   });
 
   document.querySelectorAll("[data-del-diag]").forEach((btn) => {
@@ -639,7 +681,10 @@ function bindAdminEvents() {
         const client = await ensureSupabase();
         const { error } = await client.from("diagnostics").delete().eq("id", btn.dataset.delDiag);
         if (error) throw error;
-        if (String(state.editingDiagId) === String(btn.dataset.delDiag)) state.editingDiagId = null;
+        if (String(state.editingDiagId) === String(btn.dataset.delDiag)) {
+          state.editingDiagId = null;
+          state.diagFormOpen = false;
+        }
         state.message = "Diagnostic supprimé.";
         await loadAllAdminData();
       } catch (err) {
@@ -674,6 +719,7 @@ function bindAdminEvents() {
       const { error } = await client.from("diagnostics").upsert(payload, { onConflict: "id" });
       if (error) throw error;
       state.editingDiagId = null;
+      state.diagFormOpen = false;
       state.message = "Diagnostic enregistré.";
       await loadAllAdminData();
     } catch (err) {

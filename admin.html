@@ -177,28 +177,41 @@
       font-size: 14px;
     }
 
-    .module-tabs {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-top: 16px;
+    .module-bar {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 14px;
     }
 
-    .tab-btn {
-      padding: 9px 15px;
-      border-radius: 10px;
+    .module-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      padding: 12px 14px;
+      border-radius: 12px;
       border: 1px solid var(--line);
       background: var(--surface-2);
       color: var(--ink);
-      font-size: 13px;
-      font-weight: 600;
+      text-align: left;
       cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
     }
 
-    .tab-btn.active {
+    .module-btn:hover {
+      border-color: var(--brand-2);
+    }
+
+    .module-btn.active {
       background: var(--brand);
       border-color: var(--brand);
       color: var(--brand-ink);
+    }
+
+    .module-btn small {
+      font-size: 11px;
+      opacity: 0.8;
     }
 
     .panel {
@@ -212,6 +225,14 @@
     .panel h3 {
       margin: 0 0 8px;
       font-size: 17px;
+    }
+
+    .item-card {
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px;
+      margin-top: 10px;
     }
 
     .muted { color: var(--muted); }
@@ -265,6 +286,11 @@
 
     .btn.subtle {
       background: var(--surface-2);
+    }
+
+    .btn.danger {
+      color: var(--danger);
+      border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
     }
 
     .callout {
@@ -335,6 +361,7 @@
         border-right: none;
         border-bottom: 1px solid var(--line);
       }
+      .module-bar { grid-template-columns: 1fr; }
       .form-grid { grid-template-columns: 1fr; }
       .view { padding: 18px 14px 40px; }
     }
@@ -350,7 +377,7 @@
           <div class="brand-sub">Administration</div>
         </div>
       </div>
-      <div class="sidebar-note">Choisissez un module pour gérer les modèles de documents, les diagnostics ou les comptes.</div>
+      <div class="sidebar-note">Sélectionnez un module dans le tableau de bord pour gérer les fiches, diagnostics ou comptes.</div>
       <div class="row" style="margin-top:14px">
         <a class="btn subtle" href="./index.html" style="width:100%">← Retour à l'application</a>
       </div>
