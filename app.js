@@ -552,20 +552,30 @@ function renderDiagnostic() {
 
 function renderTools() {
   return (
-    header("Boîte à outils", "Calculs et conversions", "Calculs locaux, sans compte et sans connexion.") +
-    '<div class="grid three">' +
-    '<div class="panel"><h3>dBm vers mW</h3><div class="field"><label>Puissance (dBm)</label><input id="dbmIn" type="number" step="any" value="-20"></div><div class="result" id="dbmOut">0,01 mW</div></div>' +
-    '<div class="panel"><h3>mW vers dBm</h3><div class="field"><label>Puissance (mW)</label><input id="mwIn" type="number" min="0.000001" step="any" value="0.01"></div><div class="result" id="mwOut">-20 dBm</div></div>' +
-    '<div class="panel"><h3>Écart entre mesures</h3><div class="field"><label>Mesure 1 (dBm)</label><input id="p1" type="number" step="any" value="-18"></div><div class="field"><label>Mesure 2 (dBm)</label><input id="p2" type="number" step="any" value="-21"></div><div class="result" id="diffOut">3 dB d\'écart</div></div>' +
-    '<div class="panel"><h3>Atténuation linéique</h3><div class="field"><label>Perte mesurée (dB)</label><input id="loss" type="number" step="any" value="2"></div><div class="field"><label>Longueur (km)</label><input id="length" type="number" min="0.0001" step="any" value="1"></div><div class="result" id="attenOut">2 dB/km</div></div>' +
-    '<div class="panel"><h3>Budget optique simplifié</h3><div class="field"><label>Puissance émission (dBm)</label><input id="tx" type="number" step="any" value="3"></div><div class="field"><label>Pertes totales estimées (dB)</label><input id="losses" type="number" min="0" step="any" value="25"></div><div class="result" id="budgetOut">Réception estimée : -22 dBm</div></div>' +
-    '<div class="panel"><h3>Longueurs d\'onde usuelles</h3><p class="muted">Repères indicatifs, selon technologie et architecture.</p><div class="check"><b>1310 nm</b><span class="muted">Transmission selon systèmes</span></div><div class="check"><b>1490 nm</b><span class="muted">Downstream GPON courant</span></div><div class="check"><b>1550 nm</b><span class="muted">Vidéo RF / mesure selon réseau</span></div><div class="check"><b>1577 nm</b><span class="muted">Downstream XGS-PON courant</span></div></div>' +
+    header("Boîte à outils", "Outils terrain", "Calculs et repères locaux, sans compte.") +
+    '<div class="grid">' +
+    '<div class="panel">' +
+    "<h3>Position GPS</h3>" +
+    '<p class="muted">Récupérez vos coordonnées actuelles et copiez-les en un clic.</p>' +
+    '<div class="row" style="margin-top:12px">' +
+    '<button class="btn primary" id="gpsGetBtn" type="button">Prendre ma position</button>' +
+    '<button class="btn subtle" id="gpsCopyBtn" type="button" disabled>Copier</button>' +
     "</div>" +
-    '<div class="panel"><h3>Code couleur — séquence courante 12 fibres</h3><div class="grid three">' +
-    ["Bleu", "Orange", "Vert", "Marron", "Gris", "Blanc", "Rouge", "Noir", "Jaune", "Violet", "Rose", "Turquoise"]
-      .map((c, i) => `<div class="row"><span class="tag">${i + 1}</span><b>${c}</b></div>`)
-      .join("") +
-    '</div><p class="muted" style="font-size:12px;margin-top:14px">Les conventions peuvent varier selon le câble et l\'exploitant. Vérifiez toujours la documentation du fabricant.</p></div>'
+    '<div class="field" style="margin-top:14px">' +
+    '<label for="gpsCoordsOut">Coordonnées (latitude, longitude)</label>' +
+    '<input id="gpsCoordsOut" type="text" readonly placeholder="Aucune position relevée">' +
+    "</div>" +
+    '<div class="result" id="gpsStatus">En attente d\'un relevé GPS.</div>' +
+    "</div>" +
+    '<div class="panel">' +
+    "<h3>Longueurs d'onde usuelles</h3>" +
+    '<p class="muted">Repères indicatifs, selon technologie et architecture.</p>' +
+    '<div class="check"><b>1310 nm</b><span class="muted">Transmission selon systèmes</span></div>' +
+    '<div class="check"><b>1490 nm</b><span class="muted">Downstream GPON courant</span></div>' +
+    '<div class="check"><b>1550 nm</b><span class="muted">Vidéo RF / mesure selon réseau</span></div>' +
+    '<div class="check"><b>1577 nm</b><span class="muted">Downstream XGS-PON courant</span></div>' +
+    "</div>" +
+    "</div>"
   );
 }
 
@@ -708,17 +718,88 @@ function bindPage() {
     render();
   });
 
-  const update = () => {
-    const val = (id) => Number($("#" + id)?.value);
-    const fmt = (n) => (Number.isFinite(n) ? n.toLocaleString("fr-FR", { maximumFractionDigits: 4 }) : "—");
-    if ($("#dbmOut")) $("#dbmOut").innerHTML = `<strong>${fmt(10 ** (val("dbmIn") / 10))} mW</strong>`;
-    if ($("#mwOut")) $("#mwOut").innerHTML = `<strong>${val("mwIn") > 0 ? fmt(10 * Math.log10(val("mwIn"))) : "Valeur invalide"} dBm</strong>`;
-    if ($("#diffOut")) $("#diffOut").innerHTML = `<strong>${fmt(Math.abs(val("p1") - val("p2")))} dB d'écart</strong>`;
-    if ($("#attenOut")) $("#attenOut").innerHTML = `<strong>${val("length") > 0 ? fmt(val("loss") / val("length")) : "Longueur invalide"} dB/km</strong>`;
-    if ($("#budgetOut")) $("#budgetOut").innerHTML = `Réception estimée<br><strong>${fmt(val("tx") - val("losses"))} dBm</strong>`;
+const gpsGetBtn = $("#gpsGetBtn");
+  const gpsCopyBtn = $("#gpsCopyBtn");
+  const gpsOut = $("#gpsCoordsOut");
+  const gpsStatus = $("#gpsStatus");
+
+  const setGpsStatus = (html) => {
+    if (gpsStatus) gpsStatus.innerHTML = html;
   };
-  ["dbmIn", "mwIn", "p1", "p2", "loss", "length", "tx", "losses"].forEach((id) => $("#" + id)?.addEventListener("input", update));
-  update();
+
+  gpsGetBtn?.addEventListener("click", () => {
+    if (!("geolocation" in navigator)) {
+      setGpsStatus('<span class="danger">La géolocalisation n\'est pas supportée par ce navigateur.</span>');
+      return;
+    }
+    if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+      setGpsStatus('<span class="danger">La géolocalisation nécessite une connexion sécurisée (HTTPS).</span>');
+      return;
+    }
+
+    gpsGetBtn.disabled = true;
+    if (gpsCopyBtn) gpsCopyBtn.disabled = true;
+    setGpsStatus("Recherche de la position GPS en cours…");
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude.toFixed(6);
+        const lon = pos.coords.longitude.toFixed(6);
+        const acc = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
+        const coordsStr = `${lat}, ${lon}`;
+
+        if (gpsOut) gpsOut.value = coordsStr;
+        if (gpsCopyBtn) {
+          gpsCopyBtn.disabled = false;
+          gpsCopyBtn.textContent = "Copier";
+        }
+        setGpsStatus(
+          `Position relevée : <strong>${escHtml(coordsStr)}</strong>` +
+            (acc !== null ? `<br><span class="muted">Précision estimée : ± ${acc} m</span>` : "")
+        );
+        gpsGetBtn.disabled = false;
+      },
+      (err) => {
+        let msg = "Impossible d'obtenir la position GPS.";
+        if (err.code === 1) msg = "Autorisation de localisation refusée. Activez-la dans votre navigateur ou appareil.";
+        else if (err.code === 2) msg = "Position indisponible (signal GPS faible ou hors de portée).";
+        else if (err.code === 3) msg = "Délai dépassé lors de la recherche GPS. Réessayez à découvert.";
+        setGpsStatus(`<span class="danger">${escHtml(msg)}</span>`);
+        gpsGetBtn.disabled = false;
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  });
+
+  gpsCopyBtn?.addEventListener("click", async () => {
+    const text = gpsOut?.value?.trim();
+    if (!text) return;
+
+    let copied = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch (_) {}
+
+    if (!copied && gpsOut) {
+      gpsOut.select();
+      gpsOut.setSelectionRange(0, gpsOut.value.length);
+      try {
+        copied = document.execCommand("copy");
+      } catch (_) {}
+    }
+
+    if (copied) {
+      gpsCopyBtn.textContent = "Copié !";
+      setTimeout(() => {
+        if (gpsCopyBtn) gpsCopyBtn.textContent = "Copier";
+      }, 1800);
+    } else {
+      setGpsStatus('<span class="danger">Copie automatique bloquée : sélectionnez et copiez manuellement le champ.</span>');
+    }
+  });
 
   $("#docSearch")?.addEventListener("input", (e) => {
     const pos = e.target.selectionStart;
