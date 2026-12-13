@@ -81,14 +81,15 @@ const state = {
   templates: DEFAULT_DOC_TEMPLATES.slice(),
   templatesLoaded: false,
   admin: {
-    module: "users",
+    activeModule: null,
     editingId: null,
     status: null,
     error: null,
     isAdmin: false,
     users: [],
     usersLoaded: false,
-    userError: null
+    userError: null,
+    pendingAction: null
   },
   auth: {
     status: "idle",
@@ -112,7 +113,7 @@ const nav = [
 let supabaseClient = null;
 let supabaseLoading = null;
 
-function withTimeout(promise, ms = 8000, label = "network-timeout") {
+function withTimeout(promise, ms = 4000, label = "network-timeout") {
   return Promise.race([
     promise,
     new Promise((_, reject) => setTimeout(() => reject(new Error(label)), ms))
@@ -151,10 +152,10 @@ async function refreshCurrentUserRole() {
   }
   state.admin.isAdmin = isFallbackAdmin(u);
   try {
-    const client = await withTimeout(ensureSupabase(), 8000, "network-timeout");
+    const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
     const { data, error } = await withTimeout(
       client.from("profiles").select("is_admin").eq("id", u.id).maybeSingle(),
-      6000,
+      4000,
       "network-timeout"
     );
     if (!error && data) {
@@ -173,10 +174,10 @@ async function loadUsersList(force = false) {
   if (state.admin.usersLoaded && !force) return state.admin.users;
   state.admin.userError = null;
   try {
-    const client = await withTimeout(ensureSupabase(), 8000, "network-timeout");
+    const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
     const { data, error } = await withTimeout(
       client.from("profiles").select("id,email,is_admin,created_at").order("created_at", { ascending: true }),
-      6000,
+      4000,
       "network-timeout"
     );
     if (error) throw error;
@@ -200,17 +201,22 @@ async function ensureSupabase() {
       }
       await withTimeout(
         loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.106.0/dist/umd/supabase.js"),
-        8000,
+        5000,
         "network-timeout"
       );
       supabaseClient = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_PUBLISHABLE_KEY);
       supabaseClient.auth.onAuthStateChange(async (_evt, session) => {
         state.auth.user = session?.user || null;
         if (state.auth.user) {
-          await refreshCurrentUserRole().catch(() => {});
-          await loadDocumentTemplates().catch(() => {});
+          await Promise.allSettled([
+            refreshCurrentUserRole(),
+            loadDocumentTemplates()
+          ]);
           if (isAdmin()) await loadUsersList().catch(() => {});
         } else {
+          state.admin.activeModule = null;
+          state.admin.editingId = null;
+          state.admin.pendingAction = null;
           state.admin.isAdmin = false;
           state.admin.users = [];
           state.admin.usersLoaded = false;
@@ -242,14 +248,14 @@ function normalizeReasons(raw) {
 async function loadDocumentTemplates(force = false) {
   if (state.templatesLoaded && !force) return state.templates;
   try {
-    const client = await withTimeout(ensureSupabase(), 8000, "network-timeout");
+    const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
     const { data, error } = await withTimeout(
       client
         .from("document_templates")
         .select("id,title,description,reason_label,details_label,reasons,sort_order")
         .order("sort_order", { ascending: true })
         .order("created_at", { ascending: true }),
-      6000,
+      4000,
       "network-timeout"
     );
     if (error) throw error;
@@ -289,13 +295,15 @@ function authErrorFr(err) {
 async function initEspace() {
   state.auth.error = null;
   try {
-    const client = await withTimeout(ensureSupabase(), 8000, "network-timeout");
-    const { data, error } = await withTimeout(client.auth.getSession(), 8000, "network-timeout");
+    const client = await withTimeout(ensureSupabase(), 4500, "network-timeout");
+    const { data, error } = await withTimeout(client.auth.getSession(), 4500, "network-timeout");
     if (error) throw error;
     state.auth.user = data?.session?.user || null;
     if (state.auth.user) {
-      await refreshCurrentUserRole().catch(() => {});
-      await loadDocumentTemplates().catch(() => {});
+      await Promise.allSettled([
+        refreshCurrentUserRole(),
+        loadDocumentTemplates()
+      ]);
       if (isAdmin()) await loadUsersList().catch(() => {});
     }
   } catch (e) {
@@ -304,6 +312,115 @@ async function initEspace() {
     state.auth.status = "ready";
     if (state.page === "espace" || PROTECTED_PAGES.has(state.page)) render();
   }
+}
+
+function hasUnsavedDocumentDraft() {
+  if (state.admin.activeModule !== "docs") return false;
+  const titleEl = $("#admTitle");
+  const descEl = $("#admDesc");
+  const reasonLabelEl = $("#admReasonLabel");
+  const detailsLabelEl = $("#admDetailsLabel");
+  const orderEl = $("#admOrder");
+  const reasonsEl = $("#admReasons");
+  if (!titleEl || !descEl || !reasonLabelEl || !detailsLabelEl || !orderEl || !reasonsEl) return false;
+
+  const editing = state.admin.editingId
+    ? state.templates.find((t) => String(t.id) === String(state.admin.editingId))
+    : null;
+
+  const baseTitle = editing ? editing.title || "" : "";
+  const baseDesc = editing ? editing.description || "" : "";
+  const baseReasonLabel = editing ? editing.reason_label || "Motif" : "Motif";
+  const baseDetailsLabel = editing ? editing.details_label || "Description et observations" : "Description et observations";
+  const baseOrder = String(editing ? editing.sort_order : state.templates.length + 1);
+  const baseReasons = editing ? editing.reasons.join("\n") : "";
+
+  const curTitle = titleEl.value.trim();
+  const curDesc = descEl.value.trim();
+  const curReasonLabel = reasonLabelEl.value.trim();
+  const curDetailsLabel = detailsLabelEl.value.trim();
+  const curOrder = String(orderEl.value);
+  const curReasons = reasonsEl.value.replace(/\r\n/g, "\n").trim();
+
+  return (
+    curTitle !== baseTitle.trim() ||
+    curDesc !== baseDesc.trim() ||
+    curReasonLabel !== baseReasonLabel.trim() ||
+    curDetailsLabel !== baseDetailsLabel.trim() ||
+    curOrder !== baseOrder ||
+    curReasons !== baseReasons.trim()
+  );
+}
+
+async function executeAdminPendingAction(action) {
+  if (!action) return;
+  if (action.type === "page") {
+    state.admin.pendingAction = null;
+    state.admin.editingId = null;
+    state.admin.error = null;
+    state.admin.status = null;
+    state.page = action.page;
+    state.diag = null;
+    renderNav();
+    render();
+    if (action.page === "documents") loadDocumentTemplates();
+    if ((action.page === "espace" || PROTECTED_PAGES.has(action.page)) && state.auth.status === "idle") {
+      state.auth.status = "loading";
+      render();
+      initEspace();
+    }
+    return;
+  }
+  if (action.type === "module") {
+    state.admin.pendingAction = null;
+    state.admin.editingId = null;
+    state.admin.error = null;
+    state.admin.status = null;
+    state.admin.userError = null;
+    state.admin.activeModule = action.module;
+    if (action.module === "users" && !state.admin.usersLoaded) {
+      await loadUsersList(true).catch(() => {});
+    }
+    render();
+    return;
+  }
+  if (action.type === "edit") {
+    state.admin.pendingAction = null;
+    state.admin.editingId = action.id;
+    state.admin.error = null;
+    state.admin.status = null;
+    render();
+    return;
+  }
+  if (action.type === "cancelEdit") {
+    state.admin.pendingAction = null;
+    state.admin.editingId = null;
+    state.admin.error = null;
+    state.admin.status = null;
+    render();
+    return;
+  }
+  if (action.type === "logout") {
+    state.admin.pendingAction = null;
+    const client = await ensureSupabase().catch(() => null);
+    await client?.auth.signOut();
+    state.auth.user = null;
+    state.admin.activeModule = null;
+    state.admin.editingId = null;
+    state.admin.isAdmin = false;
+    state.admin.users = [];
+    state.admin.usersLoaded = false;
+    render();
+  }
+}
+
+function requestGuardedAction(action) {
+  if (hasUnsavedDocumentDraft()) {
+    state.admin.pendingAction = action;
+    render();
+    return;
+  }
+  executeAdminPendingAction(action);
 }
 
 function renderLockedSection(sectionTitle) {
@@ -485,7 +602,8 @@ function escHtml(v) {
     .replaceAll("&", "&")
     .replaceAll("<", "<")
     .replaceAll(">", ">")
-    .replaceAll('"', "&quot;");}
+.replaceAll('"', "&quot;");
+}
 
 function setTheme(t) {
   state.theme = t;
@@ -510,7 +628,16 @@ function renderNav() {
   $("#mobileNav").innerHTML = nav
     .map(([id, ico, label]) => `<button data-page="${id}" class="${state.page === id ? "active" : ""}" aria-current="${state.page === id ? "page" : "false"}"><span>${ico}</span>${label}</button>`)
     .join("");
-  $$("[data-page]").forEach((b) => b.addEventListener("click", () => go(b.dataset.page)));
+  $$("[data-page]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const target = b.dataset.page;
+      if (state.page === "espace" && isAdmin() && target !== "espace") {
+        requestGuardedAction({ type: "page", page: target });
+      } else {
+        go(target);
+      }
+    })
+  );
 }
 
 function go(page) {
@@ -649,13 +776,30 @@ function renderSafety() {
   );
 }
 
+function renderUnsavedModal() {
+  if (!state.admin.pendingAction) return "";
+  return (
+    '<div style="position:fixed;inset:0;z-index:60;background:rgba(10,20,32,.55);display:flex;align-items:center;justify-content:center;padding:16px">' +
+    '<div class="panel" style="max-width:440px;width:100%;margin:0">' +
+    '<span class="tag" style="color:var(--warn)">Modifications non enregistrées</span>' +
+    '<h3 style="margin:10px 0 6px">Enregistrer vos modifications ?</h3>' +
+    '<p class="muted" style="margin:0 0 16px">Vous avez modifié ou commencé un modèle sans enregistrer. Voulez-vous enregistrer avant de quitter ou ignorer ces changements ?</p>' +
+    '<div class="row" style="justify-content:flex-end">' +
+    '<button class="btn" id="unsavedIgnoreBtn">Ignorer</button>' +
+    '<button class="btn primary" id="unsavedSaveBtn">Enregistrer</button>' +
+    "</div>" +
+    "</div>" +
+    "</div>"
+  );
+}
+
 function renderUsersModule() {
   const currentId = state.auth.user?.id || "";
   return (
-    '<div class="panel">' +
+    '<div class="panel" style="margin-top:14px">' +
     '<div class="row between">' +
     `<div><span class="tag">Module • Utilisateurs</span><h3 style="margin:8px 0 0">Utilisateurs & droits administrateur (${state.admin.users.length})</h3></div>` +
-    '<button class="btn subtle" id="usersReloadBtn">Actualiser</button>' +
+    '<div class="row"><button class="btn subtle" id="usersReloadBtn">Actualiser</button><button class="btn" id="closeAdminModule">Fermer</button></div>' +
     "</div>" +
     '<p class="muted" style="margin-top:6px">Consultez les comptes inscrits et accordez ou retirez le statut administrateur.</p>' +
     (state.admin.userError ? `<div class="callout" style="margin-bottom:12px">${escHtml(state.admin.userError)}</div>` : "") +
@@ -689,10 +833,10 @@ function renderDocumentsModule() {
   const orderVal = editing ? editing.sort_order : state.templates.length + 1;
 
   return (
-    '<div class="panel">' +
+    '<div class="panel" style="margin-top:14px">' +
     '<div class="row between">' +
     `<div><span class="tag">Module • Gestion des Documents</span><h3 style="margin:8px 0 0">Modèles de documents (${state.templates.length})</h3></div>` +
-    '<button class="btn subtle" id="adminReloadBtn">Actualiser</button>' +
+    '<div class="row"><button class="btn subtle" id="adminReloadBtn">Actualiser</button><button class="btn" id="closeAdminModule">Fermer</button></div>' +
     "</div>" +
     '<p class="muted" style="margin-top:6px">Créez, modifiez ou supprimez les modèles disponibles dans la rubrique <b>Documents</b>.</p>' +
     (state.admin.error ? `<div class="callout" style="margin-bottom:12px">${escHtml(state.admin.error)}</div>` : "") +
@@ -734,16 +878,17 @@ function renderDocumentsModule() {
 
 function renderAdminPanel() {
   if (!isAdmin()) return "";
-  const mod = state.admin.module === "docs" ? "docs" : "users";
+  const active = state.admin.activeModule;
   return (
     '<div class="panel" style="margin-top:18px">' +
-    '<div class="row between"><div><span class="tag">Espace Administrateur</span><h3 style="margin:8px 0 0">Modules d\'administration</h3></div></div>' +
-    '<div class="row" style="margin-top:12px">' +
-    `<button class="btn ${mod === "users" ? "primary" : "subtle"}" data-admin-mod="users" style="flex:1">Utilisateurs (${state.admin.users.length})</button>` +
-    `<button class="btn ${mod === "docs" ? "primary" : "subtle"}" data-admin-mod="docs" style="flex:1">Gestion des Documents (${state.templates.length})</button>` +
+    '<div class="row between"><div><span class="tag">Administration</span><h3 style="margin:8px 0 0">Modules</h3></div><span class="muted" style="font-size:12px">Cliquez sur un module pour l\'ouvrir</span></div>' +
+    '<div class="grid" style="margin-top:12px">' +
+    `<button class="tile" data-open-module="users" style="${active === "users" ? "border-color:var(--brand)" : ""}"><span class="tile-ico">◐</span><span><b>Utilisateurs</b><small>${state.admin.users.length} compte(s) • Gestion des droits</small></span></button>` +
+    `<button class="tile" data-open-module="docs" style="${active === "docs" ? "border-color:var(--brand)" : ""}"><span class="tile-ico">▧</span><span><b>Gestion des Documents</b><small>${state.templates.length} modèle(s) • Création et édition</small></span></button>` +
     "</div>" +
     "</div>" +
-    (mod === "docs" ? renderDocumentsModule() : renderUsersModule())
+    (active === "users" ? renderUsersModule() : active === "docs" ? renderDocumentsModule() : "") +
+    renderUnsavedModal()
   );
 }
 
@@ -803,8 +948,62 @@ function render() {
   bindPage();
 }
 
+async function saveDocumentTemplateFromForm() {
+  if (!isAdmin()) return false;
+  const title = $("#admTitle")?.value.trim();
+  const description = $("#admDesc")?.value.trim() || "";
+  const reason_label = $("#admReasonLabel")?.value.trim() || "Motif";
+  const details_label = $("#admDetailsLabel")?.value.trim() || "Description et observations";
+  const sort_order = Number($("#admOrder")?.value) || 1;
+  const reasons = normalizeReasons($("#admReasons")?.value || "");
+  if (!title) {
+    state.admin.error = "Le titre du modèle est obligatoire.";
+    state.admin.pendingAction = null;
+    render();
+    return false;
+  }
+  if (!reasons.length) {
+    state.admin.error = "Ajoutez au moins un motif dans la liste déroulante.";
+    state.admin.pendingAction = null;
+    render();
+    return false;
+  }
+  state.admin.error = null;
+  state.admin.status = null;
+  try {
+    const client = await withTimeout(ensureSupabase(), 4500, "network-timeout");
+    const payload = { title, description, reason_label, details_label, reasons, sort_order };
+    if (state.admin.editingId) {
+      const { error } = await client.from("document_templates").update(payload).eq("id", state.admin.editingId);
+      if (error) throw error;
+      state.admin.editingId = null;
+      state.admin.status = "Modèle mis à jour.";
+    } else {
+      const { error } = await client.from("document_templates").insert(payload);
+      if (error) throw error;
+      state.admin.status = "Nouveau modèle ajouté.";
+    }
+    await loadDocumentTemplates(true);
+    return true;
+  } catch (err) {
+    state.admin.error = err.message || "Enregistrement impossible.";
+    state.admin.pendingAction = null;
+    render();
+    return false;
+  }
+}
+
 function bindPage() {
-  $$("[data-page]").forEach((b) => b.addEventListener("click", () => go(b.dataset.page)));
+  $$("[data-page]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const target = b.dataset.page;
+      if (state.page === "espace" && isAdmin() && target !== "espace") {
+        requestGuardedAction({ type: "page", page: target });
+      } else {
+        go(target);
+      }
+    })
+  );
   $$("[data-diag]").forEach((b) =>
     b.addEventListener("click", () => {
       state.diag = b.dataset.diag;
@@ -908,15 +1107,8 @@ function bindPage() {
     state.auth.notice = null;
     render();
   });
-  $("#logoutBtn")?.addEventListener("click", async () => {
-    const client = await ensureSupabase().catch(() => null);
-    await client?.auth.signOut();
-    state.auth.user = null;
-    state.admin.editingId = null;
-    state.admin.isAdmin = false;
-    state.admin.users = [];
-    state.admin.usersLoaded = false;
-    render();
+  $("#logoutBtn")?.addEventListener("click", () => {
+    requestGuardedAction({ type: "logout" });
   });
 
   $("#authSubmit")?.addEventListener("click", async (e) => {
@@ -936,7 +1128,7 @@ function bindPage() {
     btn.disabled = true;
     btn.textContent = "Veuillez patienter…";
     try {
-      const client = await withTimeout(ensureSupabase(), 8000, "network-timeout");
+      const client = await withTimeout(ensureSupabase(), 4500, "network-timeout");
       if (state.auth.view === "signup") {
         const { error } = await client.auth.signUp({
           email,
@@ -959,8 +1151,10 @@ function bindPage() {
         state.auth.user = data.user;
         state.auth.error = null;
         state.auth.notice = null;
-        await refreshCurrentUserRole().catch(() => {});
-        await loadDocumentTemplates(true).catch(() => {});
+        await Promise.allSettled([
+          refreshCurrentUserRole(),
+          loadDocumentTemplates(true)
+        ]);
         if (isAdmin()) await loadUsersList(true).catch(() => {});
       }
     } catch (err) {
@@ -969,16 +1163,40 @@ function bindPage() {
     render();
   });
 
-  $$("[data-admin-mod]").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      state.admin.module = btn.dataset.adminMod === "docs" ? "docs" : "users";
-      state.admin.error = null;
-      state.admin.status = null;
-      state.admin.userError = null;
-      if (state.admin.module === "users" && !state.admin.usersLoaded) await loadUsersList(true).catch(() => {});
-      render();
+  $$("[data-open-module]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const targetMod = btn.dataset.openModule === "docs" ? "docs" : "users";
+      const nextMod = state.admin.activeModule === targetMod ? null : targetMod;
+      if (state.admin.activeModule === "docs" && nextMod !== "docs") {
+        requestGuardedAction({ type: "module", module: nextMod });
+      } else {
+        executeAdminPendingAction({ type: "module", module: nextMod });
+      }
     })
   );
+
+  $("#closeAdminModule")?.addEventListener("click", () => {
+    if (state.admin.activeModule === "docs") {
+      requestGuardedAction({ type: "module", module: null });
+    } else {
+      executeAdminPendingAction({ type: "module", module: null });
+    }
+  });
+
+  $("#unsavedIgnoreBtn")?.addEventListener("click", async () => {
+    const act = state.admin.pendingAction;
+    await executeAdminPendingAction(act);
+  });
+
+  $("#unsavedSaveBtn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const act = state.admin.pendingAction;
+    const saved = await saveDocumentTemplateFromForm();
+    if (saved && act) {
+      await executeAdminPendingAction(act);
+    }
+  });
 
   $("#usersReloadBtn")?.addEventListener("click", async () => {
     await loadUsersList(true);
@@ -998,7 +1216,7 @@ function bindPage() {
       btn.disabled = true;
       state.admin.userError = null;
       try {
-        const client = await withTimeout(ensureSupabase(), 8000, "network-timeout");
+        const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
         const { error } = await client.from("profiles").update({ is_admin: nextAdmin }).eq("id", targetId);
         if (error) throw error;
         await loadUsersList(true);
@@ -1017,18 +1235,12 @@ function bindPage() {
   });
 
   $("#admCancelEdit")?.addEventListener("click", () => {
-    state.admin.editingId = null;
-    state.admin.error = null;
-    state.admin.status = null;
-    render();
+    requestGuardedAction({ type: "cancelEdit" });
   });
 
   $$("[data-adm-edit]").forEach((btn) =>
     btn.addEventListener("click", () => {
-      state.admin.editingId = btn.dataset.admEdit;
-      state.admin.error = null;
-      state.admin.status = null;
-      render();
+      requestGuardedAction({ type: "edit", id: btn.dataset.admEdit });
     })
   );
 
@@ -1039,7 +1251,7 @@ function bindPage() {
       state.admin.error = null;
       state.admin.status = null;
       try {
-        const client = await withTimeout(ensureSupabase(), 8000, "network-timeout");
+        const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
         const { error } = await client.from("document_templates").delete().eq("id", btn.dataset.admDel);
         if (error) throw error;
         if (String(state.admin.editingId) === String(btn.dataset.admDel)) state.admin.editingId = null;
@@ -1054,44 +1266,8 @@ function bindPage() {
 
   $("#admSaveBtn")?.addEventListener("click", async (e) => {
     if (!isAdmin()) return;
-    const title = $("#admTitle")?.value.trim();
-    const description = $("#admDesc")?.value.trim() || "";
-    const reason_label = $("#admReasonLabel")?.value.trim() || "Motif";
-    const details_label = $("#admDetailsLabel")?.value.trim() || "Description et observations";
-    const sort_order = Number($("#admOrder")?.value) || 1;
-    const reasons = normalizeReasons($("#admReasons")?.value || "");
-    if (!title) {
-      state.admin.error = "Le titre du modèle est obligatoire.";
-      render();
-      return;
-    }
-    if (!reasons.length) {
-      state.admin.error = "Ajoutez au moins un motif dans la liste déroulante.";
-      render();
-      return;
-    }
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    state.admin.error = null;
-    state.admin.status = null;
-    try {
-      const client = await withTimeout(ensureSupabase(), 8000, "network-timeout");
-      const payload = { title, description, reason_label, details_label, reasons, sort_order };
-      if (state.admin.editingId) {
-        const { error } = await client.from("document_templates").update(payload).eq("id", state.admin.editingId);
-        if (error) throw error;
-        state.admin.editingId = null;
-        state.admin.status = "Modèle mis à jour.";
-      } else {
-        const { error } = await client.from("document_templates").insert(payload);
-        if (error) throw error;
-        state.admin.status = "Nouveau modèle ajouté.";
-      }
-      await loadDocumentTemplates(true);
-    } catch (err) {
-      state.admin.error = err.message || "Enregistrement impossible.";
-    }
-    render();
+    e.currentTarget.disabled = true;
+    await saveDocumentTemplateFromForm();
   });
 }
 
@@ -1152,11 +1328,21 @@ function safetyForm(i) {
   $("#safetyDetail").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-$(".brand")?.addEventListener("click", () => go("home"));
+$(".brand")?.addEventListener("click", () => {
+  if (state.page === "espace" && isAdmin()) {
+    requestGuardedAction({ type: "page", page: "home" });
+  } else {
+    go("home");
+  }
+});
 $(".brand")?.addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
-    go("home");
+    if (state.page === "espace" && isAdmin()) {
+      requestGuardedAction({ type: "page", page: "home" });
+    } else {
+      go("home");
+    }
   }
 });
 $("#themeBtn").addEventListener("click", () => setTheme(state.theme === "dark" ? "light" : "dark"));
