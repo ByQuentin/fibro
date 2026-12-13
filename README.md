@@ -14,8 +14,8 @@ La rubrique « Mon espace » utilise Supabase pour l'authentification (e-mail / 
 1. Créer un projet sur [supabase.com](https://supabase.com).
 2. Authentication → Providers : l'inscription par e-mail/mot de passe est activée par défaut.
 3. Authentication → URL Configuration : renseigner l'URL du site déployé (ex. `https://tonpseudo.github.io/ton-depot/`) pour que les liens envoyés par e-mail (confirmation, réinitialisation) redirigent correctement.
-4. Project Settings → API : copier l'« URL » du projet et la clé « anon public ».
-5. Ouvrir `config.js` et remplacer `SUPABASE_URL` et `SUPABASE_ANON_KEY` par ces valeurs.
+4. Project Settings → API Keys : copier l'« URL » du projet et la **publishable key** (`sb_publishable_...`). Ne jamais utiliser la **secret key** (`sb_secret_...`) ici : elle a tous les droits sur la base de données et ne doit jamais apparaître dans du code public.
+5. Ouvrir `config.js` et remplacer `SUPABASE_URL` et `SUPABASE_PUBLISHABLE_KEY` par ces valeurs.
 Tant que `config.js` garde ses valeurs par défaut, la page affiche un message « compte non disponible » mais le reste de l'application (diagnostic, outils, documentation, documents, sécurité) continue de fonctionner normalement, y compris hors ligne.
 
 ## Déploiement GitHub Pages

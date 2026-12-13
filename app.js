@@ -21,8 +21,8 @@ async function ensureSupabase(){
  supabaseLoading=(async()=>{
   const cfg=window.FIBRO_CONFIG||{};
   if(!cfg.SUPABASE_URL||cfg.SUPABASE_URL.includes("TON-PROJET")){throw new Error("config-missing")}
-  await loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js");
-  supabaseClient=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY);
+  await loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.106.0/dist/umd/supabase.js");
+  supabaseClient=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_PUBLISHABLE_KEY);
   supabaseClient.auth.onAuthStateChange((_evt,session)=>{state.auth.user=session?.user||null;if(state.page==="espace")render()});
   return supabaseClient;
  })();
