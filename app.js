@@ -28,7 +28,6 @@ const nav = [
  ["home","⌂","Accueil"],["diagnostic","◎","Diagnostic"],["tools","▦","Outils"],["docs","▤","Documentation"],["documents","▧","Documents"],["safety","＋","Sécurité"],["espace","◐","Mon espace"]
 ];
 
-// --- Authentification Supabase (chargée seulement à l'usage) ---
 let supabaseClient = null;
 let supabaseLoading = null;
 
@@ -206,8 +205,7 @@ const safety = [
  ["Fin d'intervention","Retirer les déchets et chutes de fibre dans un contenant adapté, remettre les protections et laisser la zone propre et sécurisée."]
 ];
 
-function escHtml(v){return String(v??"").replaceAll("&","&").replaceAll("<","<").replaceAll(">",">").replaceAll('"',""")}
-function setTheme(t){state.theme=t;document.documentElement.dataset.theme=t;localStorage.setItem("fa-theme",t);$("#themeBtn").textContent=t==="dark"?"☀":"☾";$("#themeBtn").setAttribute("aria-label",t==="dark"?"Passer au thème clair":"Passer au thème sombre");const meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.setAttribute("content",t==="dark"?"#101923":"#172b42");}
+function escHtml(v){return String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;")}function setTheme(t){state.theme=t;document.documentElement.dataset.theme=t;localStorage.setItem("fa-theme",t);$("#themeBtn").textContent=t==="dark"?"☀":"☾";$("#themeBtn").setAttribute("aria-label",t==="dark"?"Passer au thème clair":"Passer au thème sombre");const meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.setAttribute("content",t==="dark"?"#101923":"#172b42");}
 function navHtml(cls=""){return nav.map(([id,ico,label])=>`<button class="nav-btn ${state.page===id?"active":""}" data-page="${id}"><span class="nav-ico">${ico}</span>${label}</button>`).join("")}
 function renderNav(){$("#sideNav").innerHTML=navHtml()+`<div class="sidebar-note">Version de démonstration V1<br>Contenus techniques à valider selon les procédures applicables.</div>`;$("#mobileNav").innerHTML=nav.map(([id,ico,label])=>`<button data-page="${id}" class="${state.page===id?"active":""}" aria-current="${state.page===id?"page":"false"}"><span>${ico}</span>${label}</button>`).join("");$$("[data-page]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.page)));}
 function go(page){state.page=page;state.diag=null;renderNav();render();if(page==="documents")loadDocumentTemplates();if((page==="espace"||PROTECTED_PAGES.has(page))&&state.auth.status==="idle"){state.auth.status="loading";render();initEspace();}}
@@ -250,6 +248,7 @@ function renderAdminPanel(){
  if(!isAdmin()) return "";
  const editing=state.admin.editingId ? state.templates.find(t=>String(t.id)===String(state.admin.editingId)) : null;
  const reasonsText=editing ? editing.reasons.join("\n") : "";
+ const saveLabel=editing ? "Enregistrer les modifications" : "Ajouter le modèle";
  return `<div class="panel" style="margin-top:18px">
  <div class="row between">
   <div><span class="tag">Administration</span><h3 style="margin:8px 0 0">Gérer les modèles de documents</h3></div>
@@ -269,7 +268,7 @@ Option 2
 Autre">${escHtml(reasonsText)}</textarea></div>
  </div>
  <div class="row" style="margin-top:6px">
-  <button class="btn primary" id="admSaveBtn">${editing?"Enregistrer les modifications":"Ajouter le modèle"}</button>
+  <button class="btn primary" id="admSaveBtn">${escHtml(saveLabel)}</button>
   ${editing?`<button class="btn subtle" id="admCancelEdit">Annuler la modification</button>`:""}
  </div>
  <div style="margin-top:20px;border-top:1px solid var(--line);padding-top:14px">
@@ -375,7 +374,6 @@ function bindPage(){
   render();
  });
 
- // --- Actions Admin sur les modèles de documents ---
  $("#adminReloadBtn")?.addEventListener("click",async()=>{
   state.admin.error=null;
   await loadDocumentTemplates(true);
