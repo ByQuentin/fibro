@@ -1,7 +1,7 @@
 const $ = (s, root=document) => root.querySelector(s);
 const $$ = (s, root=document) => [...root.querySelectorAll(s)];
 const FIBRO_REDIRECT_URL = "https://byquentin.github.io/fibro/";
-const ADMIN_EMAIL = "votre-email@exemple.fr";
+const ADMIN_EMAIL = "quentin.chd03@gmail.com";
 const PROTECTED_PAGES = new Set(["docs", "documents"]);
 
 const DEFAULT_DOC_TEMPLATES = [
