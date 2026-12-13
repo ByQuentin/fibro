@@ -71,216 +71,6 @@ const DEFAULT_DOC_TEMPLATES = [
   }
 ];
 
-const state = {
-  page: "home",
-  theme: localStorage.getItem("fa-theme") || "light",
-  diag: null,
-  diagStep: 0,
-  diagAnswers: [],
-  docSearch: "",
-  templates: DEFAULT_DOC_TEMPLATES.slice(),
-  templatesLoaded: false,
-  isAdmin: false,
-  auth: {
-    status: "idle",
-    view: "login",
-    user: null,
-    error: null,
-    notice: null
-  }
-};
-
-const nav = [
-  ["home", "⌂", "Accueil"],
-  ["diagnostic", "◎", "Diagnostic"],
-  ["tools", "▦", "Outils"],
-  ["docs", "▤", "Documentation"],
-  ["documents", "▧", "Documents"],
-  ["safety", "＋", "Sécurité"],
-  ["espace", "◐", "Mon espace"]
-];
-
-let supabaseClient = null;
-let supabaseLoading = null;
-
-function withTimeout(promise, ms = 4000, label = "network-timeout") {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(label)), ms))
-  ]);
-}
-
-function loadScriptOnce(src) {
-  return new Promise((resolve, reject) => {
-    if (document.querySelector(`script[src="${src}"]`)) {
-      resolve();
-      return;
-    }
-    const s = document.createElement("script");
-    s.src = src;
-    s.onload = resolve;
-    s.onerror = () => reject(new Error("Chargement impossible"));
-    document.head.appendChild(s);
-  });
-}
-
-function isFallbackAdmin(user) {
-  return Boolean(user && user.email && ADMIN_EMAIL && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
-}
-
-function isAdmin() {
-  return Boolean(state.isAdmin || isFallbackAdmin(state.auth.user));
-}
-
-async function refreshCurrentUserRole() {
-  const u = state.auth.user;
-  if (!u) {
-    state.isAdmin = false;
-    return false;
-  }
-  state.isAdmin = isFallbackAdmin(u);
-  try {
-    const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
-    const { data, error } = await withTimeout(
-      client.from("profiles").select("is_admin").eq("id", u.id).maybeSingle(),
-      4000,
-      "network-timeout"
-    );
-    if (!error && data) {
-      state.isAdmin = Boolean(data.is_admin || isFallbackAdmin(u));
-    }
-  } catch (_) {}
-  return isAdmin();
-}
-
-async function ensureSupabase() {
-  if (supabaseClient) return supabaseClient;
-  if (supabaseLoading) return supabaseLoading;
-  supabaseLoading = (async () => {
-    try {
-      const cfg = window.FIBRO_CONFIG || {};
-      if (!cfg.SUPABASE_URL || cfg.SUPABASE_URL.includes("TON-PROJET")) {
-        throw new Error("config-missing");
-      }
-      await withTimeout(
-        loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.106.0/dist/umd/supabase.js"),
-        4500,
-        "network-timeout"
-      );
-      supabaseClient = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_PUBLISHABLE_KEY);
-      supabaseClient.auth.onAuthStateChange(async (_evt, session) => {
-        state.auth.user = session?.user || null;
-        if (state.auth.user) {
-          await Promise.allSettled([refreshCurrentUserRole(), loadDocumentTemplates()]);
-        } else {
-          state.isAdmin = false;
-          state.templates = DEFAULT_DOC_TEMPLATES.slice();
-          state.templatesLoaded = false;
-        }
-        if (state.page === "espace" || state.page === "tools" || PROTECTED_PAGES.has(state.page)) render();
-      });
-      return supabaseClient;
-    } finally {
-      supabaseLoading = null;
-    }
-  })();
-  return supabaseLoading;
-}
-
-function normalizeReasons(raw) {
-  if (Array.isArray(raw)) return raw.map((x) => String(x).trim()).filter(Boolean);
-  if (typeof raw === "string") {
-    try {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed.map((x) => String(x).trim()).filter(Boolean);
-    } catch (_) {}
-    return raw.split(/\r?\n|,/).map((x) => x.trim()).filter(Boolean);
-  }
-  return ["Autre"];
-}
-
-async function loadDocumentTemplates(force = false) {
-  if (state.templatesLoaded && !force) return state.templates;
-  try {
-    const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
-    const { data, error } = await withTimeout(
-      client
-        .from("document_templates")
-        .select("id,title,description,reason_label,details_label,reasons,sort_order")
-        .order("sort_order", { ascending: true })
-        .order("created_at", { ascending: true }),
-      4000,
-      "network-timeout"
-    );
-    if (error) throw error;
-    if (Array.isArray(data) && data.length) {
-      state.templates = data.map((row, idx) => ({
-        id: row.id,
-        title: row.title || "Modèle sans titre",
-        description: row.description || "",
-        reason_label: row.reason_label || "Motif",
-        details_label: row.details_label || "Description et observations",
-        reasons: normalizeReasons(row.reasons).length ? normalizeReasons(row.reasons) : ["Autre"],
-        sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : idx + 1
-      }));
-    } else if (Array.isArray(data) && data.length === 0) {
-      state.templates = [];
-    }
-    state.templatesLoaded = true;
-  } catch (_e) {
-    if (!state.templates.length) state.templates = DEFAULT_DOC_TEMPLATES.slice();
-  }
-  if (state.page === "documents" || state.page === "espace") render();
-  return state.templates;
-}
-
-function authErrorFr(err) {
-  const m = (err && err.message) || "";
-  if (/network-timeout/.test(m)) return "La connexion au service a pris trop de temps. Vérifiez votre réseau ou réessayez.";
-  if (/Invalid login credentials/i.test(m)) return "E-mail ou mot de passe incorrect.";
-  if (/User already registered/i.test(m)) return "Un compte existe déjà avec cet e-mail.";
-  if (/Password should be at least/i.test(m)) return "Le mot de passe doit faire au moins 6 caractères.";
-  if (/Unable to validate email address/i.test(m)) return "Adresse e-mail invalide.";
-  if (/config-missing/.test(m)) return "Compte non configuré pour le moment. Réessayez plus tard.";
-  if (/Failed to fetch|NetworkError/i.test(m)) return "Connexion impossible. Vérifiez votre réseau.";
-  return m || "Une erreur est survenue.";
-}
-
-async function initEspace() {
-  state.auth.error = null;
-  try {
-    const client = await withTimeout(ensureSupabase(), 4500, "network-timeout");
-    const { data, error } = await withTimeout(client.auth.getSession(), 4500, "network-timeout");
-    if (error) throw error;
-    state.auth.user = data?.session?.user || null;
-    if (state.auth.user) {
-      await Promise.allSettled([refreshCurrentUserRole(), loadDocumentTemplates()]);
-    }
-  } catch (e) {
-    state.auth.error = authErrorFr(e);
-  } finally {
-    state.auth.status = "ready";
-    if (state.page === "espace" || state.page === "tools" || PROTECTED_PAGES.has(state.page)) render();
-  }
-}
-
-function renderLockedSection(sectionTitle) {
-  if (state.auth.status === "loading") {
-    return `${header(sectionTitle, "Accès réservé", "Vérification de votre session…")}<div class="panel"><p class="muted">Vérification de votre compte en cours…</p></div>`;
-  }
-  return (
-    `${header(sectionTitle, "Accès réservé aux utilisateurs inscrits", "Connectez-vous ou créez un compte pour accéder à cette rubrique.")}` +
-    '<div class="panel">' +
-    "<h3>Connexion requise</h3>" +
-    '<p class="muted">Les rubriques <b>Documentation</b> et <b>Documents</b> sont réservées aux comptes inscrits sur FiBro.</p>' +
-    '<div class="row" style="margin-top:14px">' +
-    '<button class="btn primary" data-page="espace">Se connecter ou créer un compte →</button>' +
-    '<button class="btn subtle" data-page="home">Retour à l\'accueil</button>' +
-    "</div>" +
-    "</div>"
-  );
-}
-
 const diagnoses = [
   {
     id: "no-signal",
@@ -416,6 +206,8 @@ const diagnoses = [
   }
 ];
 
+window.DEFAULT_DIAGNOSES = diagnoses;
+
 const docs = [
   ["Architecture FTTH", "Comprendre le cheminement général du réseau, du NRO jusqu'à la PTO.", "Architecture", "Le réseau FTTH relie le réseau de collecte au logement via plusieurs points de distribution. Les appellations et responsabilités peuvent varier selon les opérateurs et les gestionnaires d'infrastructure.", "NRO : nœud de raccordement optique. SRO/PM : point de mutualisation ou de raccordement. PBO : point de branchement optique. PTO : prise terminale optique."],
   ["NRO, PM, PBO et PTO", "Repères des principaux points d'un réseau FTTH.", "Architecture", "Ces équipements structurent les différentes étapes de distribution de la fibre. Leur emplacement et leur organisation dépendent de l'architecture locale.", "Toujours confirmer les références et la nomenclature sur les plans ou outils de l'exploitant."],
@@ -438,12 +230,303 @@ const safety = [
   ["Fin d'intervention", "Retirer les déchets et chutes de fibre dans un contenant adapté, remettre les protections et laisser la zone propre et sécurisée."]
 ];
 
+const state = {
+  page: "home",
+  theme: localStorage.getItem("fa-theme") || "light",
+  diag: null,
+  diagStep: 0,
+  diagAnswers: [],
+  customDiagnoses: null,
+  docSearch: "",
+  templates: DEFAULT_DOC_TEMPLATES.slice(),
+  templatesLoaded: false,
+  isAdmin: false,
+  auth: {
+    status: "idle",
+    view: "login",
+    user: null,
+    error: null,
+    notice: null
+  }
+};
+
+const nav = [
+  ["home", "⌂", "Accueil"],
+  ["diagnostic", "◎", "Diagnostic"],
+  ["tools", "▦", "Outils"],
+  ["docs", "▤", "Documentation"],
+  ["documents", "▧", "Documents"],
+  ["safety", "＋", "Sécurité"],
+  ["espace", "◐", "Mon espace"]
+];
+
+let supabaseClient = null;
+let supabaseLoading = null;
+
 function escHtml(v) {
   return String(v ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
+    .replaceAll("&", "&")
+    .replaceAll("<", "<")
+    .replaceAll(">", ">")
     .replaceAll('"', "&quot;");
+}
+
+function withTimeout(promise, ms = 4000, label = "network-timeout") {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(label)), ms))
+  ]);
+}
+
+function loadScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector(`script[src="${src}"]`)) {
+      resolve();
+      return;
+    }
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error("Chargement impossible"));
+    document.head.appendChild(s);
+  });
+}
+
+function isFallbackAdmin(user) {
+  return Boolean(user && user.email && ADMIN_EMAIL && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
+}
+
+function isAdmin() {
+  return Boolean(state.isAdmin || isFallbackAdmin(state.auth.user));
+}
+
+async function refreshCurrentUserRole() {
+  const u = state.auth.user;
+  if (!u) {
+    state.isAdmin = false;
+    return false;
+  }
+  state.isAdmin = isFallbackAdmin(u);
+  try {
+    const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
+    const { data, error } = await withTimeout(
+      client.from("profiles").select("is_admin").eq("id", u.id).maybeSingle(),
+      4000,
+      "network-timeout"
+    );
+    if (!error && data) {
+      state.isAdmin = Boolean(data.is_admin || isFallbackAdmin(u));
+    }
+  } catch (_) {}
+  return isAdmin();
+}
+
+async function ensureSupabase() {
+  if (supabaseClient) return supabaseClient;
+  if (supabaseLoading) return supabaseLoading;
+  supabaseLoading = (async () => {
+    try {
+      const cfg = window.FIBRO_CONFIG || {};
+      if (!cfg.SUPABASE_URL || cfg.SUPABASE_URL.includes("TON-PROJET")) {
+        throw new Error("config-missing");
+      }
+      await withTimeout(
+        loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.106.0/dist/umd/supabase.js"),
+        4500,
+        "network-timeout"
+      );
+      supabaseClient = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_PUBLISHABLE_KEY);
+      supabaseClient.auth.onAuthStateChange(async (_evt, session) => {
+        state.auth.user = session?.user || null;
+        if (state.auth.user) {
+          await Promise.allSettled([refreshCurrentUserRole(), loadDocumentTemplates(), loadDiagnostics(true)]);
+        } else {
+          state.isAdmin = false;
+          state.templates = DEFAULT_DOC_TEMPLATES.slice();
+          state.templatesLoaded = false;
+        }
+        if (state.page === "espace" || state.page === "tools" || PROTECTED_PAGES.has(state.page)) render();
+      });
+      return supabaseClient;
+    } finally {
+      supabaseLoading = null;
+    }
+  })();
+  return supabaseLoading;
+}
+
+function normalizeReasons(raw) {
+  if (Array.isArray(raw)) return raw.map((x) => String(x).trim()).filter(Boolean);
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.map((x) => String(x).trim()).filter(Boolean);
+    } catch (_) {}
+    return raw.split(/\r?\n|,/).map((x) => x.trim()).filter(Boolean);
+  }
+  return ["Autre"];
+}
+
+function normalizeDiagQuestions(raw) {
+  let list = raw;
+  if (typeof raw === "string") {
+    try {
+      list = JSON.parse(raw);
+    } catch (_) {
+      list = [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((item) => {
+      if (!item || typeof item !== "object") return null;
+      const q = String(item.q || "").trim();
+      const a = Array.isArray(item.a)
+        ? item.a.map((opt) => String(opt).trim()).filter(Boolean)
+        : String(item.a || "")
+            .split(/\r?\n/)
+            .map((opt) => opt.trim())
+            .filter(Boolean);
+      if (!q || !a.length) return null;
+      return { q, a };
+    })
+    .filter(Boolean);
+}
+
+function normalizeStringList(raw) {
+  let list = raw;
+  if (typeof raw === "string") {
+    try {
+      list = JSON.parse(raw);
+    } catch (_) {
+      list = raw.split(/\r?\n/);
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return list.map((x) => String(x).trim()).filter(Boolean);
+}
+
+function getActiveDiagnoses() {
+  if (Array.isArray(state.customDiagnoses) && state.customDiagnoses.length) {
+    return state.customDiagnoses;
+  }
+  return diagnoses;
+}
+
+async function loadDiagnostics(force = false) {
+  if (state.customDiagnoses !== null && !force) return getActiveDiagnoses();
+  try {
+    const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
+    const { data, error } = await withTimeout(
+      client
+        .from("diagnostics")
+        .select("id,title,description,questions,advice,caution,sort_order")
+        .order("sort_order", { ascending: true })
+        .order("created_at", { ascending: true }),
+      4000,
+      "network-timeout"
+    );
+    if (error) throw error;
+    if (Array.isArray(data) && data.length) {
+      state.customDiagnoses = data.map((row, idx) => ({
+        id: row.id || `diag-${idx + 1}`,
+        title: row.title || "Diagnostic sans titre",
+        desc: row.description || "",
+        questions: normalizeDiagQuestions(row.questions),
+        advice: normalizeStringList(row.advice),
+        caution: row.caution || "",
+        sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : idx + 1
+      }));
+    } else {
+      state.customDiagnoses = null;
+    }
+  } catch (_) {
+    if (state.customDiagnoses === null) state.customDiagnoses = null;
+  }
+  if (state.page === "diagnostic") render();
+  return getActiveDiagnoses();
+}
+
+async function loadDocumentTemplates(force = false) {
+  if (state.templatesLoaded && !force) return state.templates;
+  try {
+    const client = await withTimeout(ensureSupabase(), 4000, "network-timeout");
+    const { data, error } = await withTimeout(
+      client
+        .from("document_templates")
+        .select("id,title,description,reason_label,details_label,reasons,sort_order")
+        .order("sort_order", { ascending: true })
+        .order("created_at", { ascending: true }),
+      4000,
+      "network-timeout"
+    );
+    if (error) throw error;
+    if (Array.isArray(data) && data.length) {
+      state.templates = data.map((row, idx) => ({
+        id: row.id,
+        title: row.title || "Modèle sans titre",
+        description: row.description || "",
+        reason_label: row.reason_label || "Motif",
+        details_label: row.details_label || "Description et observations",
+        reasons: normalizeReasons(row.reasons).length ? normalizeReasons(row.reasons) : ["Autre"],
+        sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : idx + 1
+      }));
+    } else if (Array.isArray(data) && data.length === 0) {
+      state.templates = [];
+    }
+    state.templatesLoaded = true;
+  } catch (_e) {
+    if (!state.templates.length) state.templates = DEFAULT_DOC_TEMPLATES.slice();
+  }
+  if (state.page === "documents" || state.page === "espace") render();
+  return state.templates;
+}
+
+function authErrorFr(err) {
+  const m = (err && err.message) || "";
+  if (/network-timeout/.test(m)) return "La connexion au service a pris trop de temps. Vérifiez votre réseau ou réessayez.";
+  if (/Invalid login credentials/i.test(m)) return "E-mail ou mot de passe incorrect.";
+  if (/User already registered/i.test(m)) return "Un compte existe déjà avec cet e-mail.";
+  if (/Password should be at least/i.test(m)) return "Le mot de passe doit faire au moins 6 caractères.";
+  if (/Unable to validate email address/i.test(m)) return "Adresse e-mail invalide.";
+  if (/config-missing/.test(m)) return "Compte non configuré pour le moment. Réessayez plus tard.";
+  if (/Failed to fetch|NetworkError/i.test(m)) return "Connexion impossible. Vérifiez votre réseau.";
+  return m || "Une erreur est survenue.";
+}
+
+async function initEspace() {
+  state.auth.error = null;
+  try {
+    const client = await withTimeout(ensureSupabase(), 4500, "network-timeout");
+    const { data, error } = await withTimeout(client.auth.getSession(), 4500, "network-timeout");
+    if (error) throw error;
+    state.auth.user = data?.session?.user || null;
+    if (state.auth.user) {
+      await Promise.allSettled([refreshCurrentUserRole(), loadDocumentTemplates(), loadDiagnostics(true)]);
+    }
+  } catch (e) {
+    state.auth.error = authErrorFr(e);
+  } finally {
+    state.auth.status = "ready";
+    if (state.page === "espace" || state.page === "tools" || PROTECTED_PAGES.has(state.page)) render();
+  }
+}
+
+function renderLockedSection(sectionTitle) {
+  if (state.auth.status === "loading") {
+    return `${header(sectionTitle, "Accès réservé", "Vérification de votre session…")}<div class="panel"><p class="muted">Vérification de votre compte en cours…</p></div>`;
+  }
+  return (
+    `${header(sectionTitle, "Accès réservé aux utilisateurs inscrits", "Connectez-vous ou créez un compte pour accéder à cette rubrique.")}` +
+    '<div class="panel">' +
+    "<h3>Connexion requise</h3>" +
+    '<p class="muted">Les rubriques <b>Documentation</b> et <b>Documents</b> sont réservées aux comptes inscrits sur FiBro.</p>' +
+    '<div class="row" style="margin-top:14px">' +
+    '<button class="btn primary" data-page="espace">Se connecter ou créer un compte →</button>' +
+    '<button class="btn subtle" data-page="home">Retour à l\'accueil</button>' +
+    "</div>" +
+    "</div>"
+  );
 }
 
 function setTheme(t) {
@@ -477,6 +560,7 @@ function go(page) {
   state.diag = null;
   renderNav();
   render();
+  if (page === "diagnostic") loadDiagnostics();
   if (page === "documents") loadDocumentTemplates();
   if ((page === "espace" || page === "tools" || PROTECTED_PAGES.has(page)) && state.auth.status === "idle") {
     state.auth.status = "loading";
@@ -509,18 +593,23 @@ function renderHome() {
 }
 
 function renderDiagnostic() {
+  const diagList = getActiveDiagnoses();
   if (!state.diag) {
     return (
       header("Diagnostic guidé", "Quel problème rencontrez-vous ?", "Sélectionnez la situation la plus proche de votre constat.") +
       '<div class="grid">' +
-      diagnoses
-        .map((d) => `<button class="tile" data-diag="${d.id}"><span class="tile-ico">◎</span><span><b>${d.title}</b><small>${d.desc}</small></span></button>`)
+      diagList
+        .map((d) => `<button class="tile" data-diag="${escHtml(d.id)}"><span class="tile-ico">◎</span><span><b>${escHtml(d.title)}</b><small>${escHtml(d.desc)}</small></span></button>`)
         .join("") +
       "</div>" +
       '<div class="callout" style="margin-top:16px">Le diagnostic fournit des pistes de vérification. Il ne constitue pas une expertise certifiée et ne remplace pas les procédures de l\'opérateur ou du gestionnaire de réseau.</div>'
     );
   }
-  const d = diagnoses.find((x) => x.id === state.diag);
+  const d = diagList.find((x) => x.id === state.diag);
+  if (!d) {
+    state.diag = null;
+    return renderDiagnostic();
+  }
   if (state.diagStep < d.questions.length) {
     const q = d.questions[state.diagStep];
     return (
@@ -532,20 +621,20 @@ function renderDiagnostic() {
       '</span><button class="btn subtle" id="diagBack">← Retour</button></div><div class="steps">' +
       d.questions.map((_, i) => `<span class="step-dot ${i <= state.diagStep ? "done" : ""}"></span>`).join("") +
       "</div><h3>" +
-      q.q +
+      escHtml(q.q) +
       "</h3>" +
-      q.a.map((a) => `<label class="choice"><input type="radio" name="diagAnswer" value="${escHtml(a)}"> ${a}</label>`).join("") +
+      q.a.map((a) => `<label class="choice"><input type="radio" name="diagAnswer" value="${escHtml(a)}"> ${escHtml(a)}</label>`).join("") +
       '<div class="row between" style="margin-top:16px"><button class="btn" id="diagCancel">Annuler</button><button class="btn primary" id="diagNext">Continuer →</button></div></div>'
     );
   }
   return (
     header("Résultat du parcours", "Pistes de vérification", d.title) +
     '<div class="panel"><div class="tag success">Parcours terminé</div><h3 style="margin-top:12px">Vérifications recommandées</h3><ol>' +
-    d.advice.map((x) => `<li style="margin:9px 0">${x}</li>`).join("") +
+    d.advice.map((x) => `<li style="margin:9px 0">${escHtml(x)}</li>`).join("") +
     '</ol><div class="callout">' +
-    d.caution +
+    escHtml(d.caution) +
     '</div><h3 style="margin-top:18px">Vos réponses</h3>' +
-    d.questions.map((q, i) => `<p><b>${q.q}</b><br><span class="muted">${state.diagAnswers[i] || "Non renseigné"}</span></p>`).join("") +
+    d.questions.map((q, i) => `<p><b>${escHtml(q.q)}</b><br><span class="muted">${escHtml(state.diagAnswers[i] || "Non renseigné")}</span></p>`).join("") +
     '<div class="row"><button class="btn primary" id="diagRestart">Nouveau diagnostic</button></div></div>'
   );
 }
@@ -580,10 +669,13 @@ function renderTools() {
     '<div class="grid">' +
     gpsPanel +
     '<div class="panel">' +
-    "<h3>Configuration de la longueur d'onde sur le Photomètre:</h3>" +
+    "<h3>Longueurs d'onde usuelles</h3>" +
     '<p class="muted">Repères indicatifs, selon technologie et architecture.</p>' +
-    '<div class="check"><b>1490 nm</b><span class="muted">Orange / Bouygues Tel / SFR</span></div>' +
-    '<div class="check"><b>1550 nm</b><span class="muted">Free</span></div>' +
+    '<div class="check"><b>1310 nm</b><span class="muted">Transmission selon systèmes</span></div>' +
+    '<div class="check"><b>1490 nm</b><span class="muted">Downstream GPON courant</span></div>' +
+    '<div class="check"><b>1550 nm</b><span class="muted">Vidéo RF / mesure selon réseau</span></div>' +
+    '<div class="check"><b>1577 nm</b><span class="muted">Downstream XGS-PON courant</span></div>' +
+    "</div>" +
     "</div>"
   );
 }
@@ -637,7 +729,7 @@ function renderEspace() {
   }
   if (a.user) {
     const adminBox = isAdmin()
-      ? '<div class="panel" style="margin-top:18px"><div class="row between"><div><span class="tag">Administration</span><h3 style="margin:8px 0 4px">Page d\'administration</h3><p class="muted" style="margin:0">Gérez les utilisateurs et les modèles de documents sur une page dédiée.</p></div><a class="btn primary" href="./admin.html">Ouvrir l\'administration →</a></div></div>'
+      ? '<div class="panel" style="margin-top:18px"><div class="row between"><div><span class="tag">Administration</span><h3 style="margin:8px 0 4px">Page d\'administration</h3><p class="muted" style="margin:0">Gérez les utilisateurs, les modèles de documents et les diagnostics sur une page dédiée.</p></div><a class="btn primary" href="./admin.html">Ouvrir l\'administration →</a></div></div>'
       : "";
     return (
       `${header("Mon espace", "Bonjour", "Votre compte FiBro.")}` +
@@ -915,7 +1007,7 @@ function bindPage() {
         state.auth.user = data.user;
         state.auth.error = null;
         state.auth.notice = null;
-        await Promise.allSettled([refreshCurrentUserRole(), loadDocumentTemplates(true)]);
+        await Promise.allSettled([refreshCurrentUserRole(), loadDocumentTemplates(true), loadDiagnostics(true)]);
       }
     } catch (err) {
       state.auth.error = authErrorFr(err);
@@ -1002,6 +1094,7 @@ $("#installBtn").addEventListener("click", async () => {
   deferredInstall = null;
   $("#installBtn").hidden = true;
 });
+
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   let refreshing = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
@@ -1020,6 +1113,8 @@ if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
     } catch (_) {}
   });
 }
+
 setTheme(state.theme);
 renderNav();
 render();
+loadDiagnostics();
