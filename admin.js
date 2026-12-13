@@ -148,6 +148,7 @@ const state = {
   theme: localStorage.getItem("fa-theme") || "light",
   user: null,
   isAdmin: false,
+  activeModule: "templates",
   profiles: [],
   templates: [],
   diagnostics: [],
@@ -164,7 +165,7 @@ function escHtml(v) {
     .replaceAll("&", "&")
     .replaceAll("<", "<")
     .replaceAll(">", ">")
-    .replaceAll('"', "&quot;");}
+.replaceAll('"', "&quot;");}
 
 function setTheme(t) {
   state.theme = t;
@@ -332,13 +333,31 @@ async function loadAllAdminData() {
   render();
 }
 
-function renderTemplatesSection() {
+function renderModuleTabs() {
+  const tabs = [
+    ["templates", "Modèles de fiches"],
+    ["diagnostics", "Diagnostics"],
+    ["users", "Utilisateurs"]
+  ];
+  return (
+    '<div class="module-tabs">' +
+    tabs
+      .map(
+        ([id, label]) =>
+          `<button class="tab-btn ${state.activeModule === id ? "active" : ""}" data-module="${id}" type="button">${label}</button>`
+      )
+      .join("") +
+    "</div>"
+  );
+}
+
+function renderTemplatesModule() {
   const editingTpl = state.templates.find((t) => String(t.id) === String(state.editingTemplateId)) || null;
   const reasonsText = editingTpl ? normalizeReasons(editingTpl.reasons).join("\n") : "";
 
   return (
-    '<div class="panel" style="margin-top:18px">' +
-    '<div class="row between"><div><span class="tag">Modèles de fiches</span><h3 style="margin:8px 0 4px">Modèles de documents</h3><p class="muted" style="margin:0">Créez, modifiez ou supprimez les modèles proposés dans la rubrique Documents.</p></div></div>' +
+    '<div class="panel" style="margin-top:16px">' +
+    '<div class="row between"><div><span class="tag">Module • Modèles</span><h3 style="margin:8px 0 4px">Modèles de documents</h3><p class="muted" style="margin:0">Créez, modifiez ou supprimez les modèles proposés dans la rubrique Documents.</p></div></div>' +
     (state.templates.length
       ? state.templates
           .map(
@@ -371,15 +390,15 @@ Autre">${escHtml(reasonsText)}</textarea></div>` +
   );
 }
 
-function renderDiagnosticsSection() {
+function renderDiagnosticsModule() {
   const editingDiag = state.diagnostics.find((d) => String(d.id) === String(state.editingDiagId)) || null;
   const adviceText = editingDiag && Array.isArray(editingDiag.advice) ? editingDiag.advice.join("\n") : "";
   const questionsText = editingDiag ? formatQuestionsForTextarea(editingDiag.questions) : "";
 
   return (
-    '<div class="panel" style="margin-top:18px">' +
+    '<div class="panel" style="margin-top:16px">' +
     '<div class="row between">' +
-    '<div><span class="tag">Diagnostics guidés</span><h3 style="margin:8px 0 4px">Gestion des diagnostics</h3><p class="muted" style="margin:0">Ajoutez, modifiez ou supprimez les parcours de diagnostic de l\'application.</p></div>' +
+    '<div><span class="tag">Module • Diagnostics</span><h3 style="margin:8px 0 4px">Gestion des diagnostics</h3><p class="muted" style="margin:0">Ajoutez, modifiez ou supprimez les parcours de diagnostic de l\'application.</p></div>' +
     '<button class="btn subtle" id="seedDiagsBtn" type="button">Importer les diagnostics par défaut</button>' +
     "</div>" +
     (state.diagnostics.length
@@ -424,10 +443,10 @@ Contrôler le rayon de courbure">${escHtml(adviceText)}</textarea></div>` +
   );
 }
 
-function renderUsersSection() {
+function renderUsersModule() {
   return (
-    '<div class="panel" style="margin-top:18px">' +
-    '<span class="tag">Utilisateurs</span><h3 style="margin:8px 0 4px">Comptes inscrits</h3>' +
+    '<div class="panel" style="margin-top:16px">' +
+    '<span class="tag">Module • Utilisateurs</span><h3 style="margin:8px 0 4px">Comptes inscrits</h3>' +
     (state.profiles.length
       ? state.profiles
           .map(
@@ -443,13 +462,19 @@ function renderUsersSection() {
   );
 }
 
+function renderActiveModule() {
+  if (state.activeModule === "diagnostics") return renderDiagnosticsModule();
+  if (state.activeModule === "users") return renderUsersModule();
+  return renderTemplatesModule();
+}
+
 function render() {
   const view = $("#adminView");
   if (!view) return;
 
   if (!state.user) {
     view.innerHTML =
-      '<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">Administration</div><h2>Connexion administrateur</h2><p>Connectez-vous avec un compte administrateur pour accéder à la gestion.</p></div></div>' +
+      '<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">Administration</div><h2>Connexion administrateur</h2><p>Connectez-vous avec un compte administrateur pour accéder aux modules.</p></div></div>' +
       '<div class="panel">' +
       (state.message ? `<div class="callout" style="margin-bottom:14px">${escHtml(state.message)}</div>` : "") +
       '<div class="field"><label>Adresse e-mail</label><input id="admEmail" type="email" autocomplete="email" placeholder="admin@exemple.fr"></div>' +
@@ -500,22 +525,30 @@ function render() {
   }
 
   view.innerHTML =
-    '<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">Administration</div><h2>Tableau de gestion FiBro</h2><p>Modèles de fiches, diagnostics guidés et comptes utilisateurs.</p></div></div>' +
+    '<div class="section-head"><div><div class="eyebrow" style="color:var(--brand)">Administration</div><h2>Tableau de gestion FiBro</h2><p>Sélectionnez un module pour l\'ouvrir.</p></div></div>' +
     '<div class="panel"><div class="row between">' +
     `<div><b>${escHtml(state.user.email)}</b><div class="muted" style="font-size:12px">Administrateur connecté</div></div>` +
     '<button class="btn" id="admLogoutBtn" type="button">Se déconnecter</button>' +
-    "</div></div>" +
+    "</div>" +
+    renderModuleTabs() +
+    "</div>" +
     (state.message
       ? `<div class="callout" style="margin-top:14px">${escHtml(state.message)}</div>`
       : "") +
-    renderTemplatesSection() +
-    renderDiagnosticsSection() +
-    renderUsersSection();
+    renderActiveModule();
 
   bindAdminEvents();
 }
 
 function bindAdminEvents() {
+  document.querySelectorAll("[data-module]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.activeModule = btn.dataset.module;
+      state.message = null;
+      render();
+    });
+  });
+
   $("#admLogoutBtn")?.addEventListener("click", async () => {
     const client = await ensureSupabase().catch(() => null);
     await client?.auth.signOut();
