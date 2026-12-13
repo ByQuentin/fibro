@@ -177,7 +177,7 @@ async function ensureSupabase() {
           state.templates = DEFAULT_DOC_TEMPLATES.slice();
           state.templatesLoaded = false;
         }
-        if (state.page === "espace" || PROTECTED_PAGES.has(state.page)) render();
+        if (state.page === "espace" || state.page === "tools" || PROTECTED_PAGES.has(state.page)) render();
       });
       return supabaseClient;
     } finally {
@@ -260,7 +260,7 @@ async function initEspace() {
     state.auth.error = authErrorFr(e);
   } finally {
     state.auth.status = "ready";
-    if (state.page === "espace" || PROTECTED_PAGES.has(state.page)) render();
+    if (state.page === "espace" || state.page === "tools" || PROTECTED_PAGES.has(state.page)) render();
   }
 }
 
@@ -440,10 +440,10 @@ const safety = [
 
 function escHtml(v) {
   return String(v ?? "")
-    .replaceAll("&", "&")
-    .replaceAll("<", "<")
-    .replaceAll(">", ">")
-.replaceAll('"', "&quot;");
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 }
 
 function setTheme(t) {
@@ -478,7 +478,7 @@ function go(page) {
   renderNav();
   render();
   if (page === "documents") loadDocumentTemplates();
-  if ((page === "espace" || PROTECTED_PAGES.has(page)) && state.auth.status === "idle") {
+  if ((page === "espace" || page === "tools" || PROTECTED_PAGES.has(page)) && state.auth.status === "idle") {
     state.auth.status = "loading";
     render();
     initEspace();
@@ -496,7 +496,7 @@ function renderHome() {
     '<div class="grid">' +
     [
       ["diagnostic", "◎", "Lancer un diagnostic", "Suivre une démarche de dépannage étape par étape."],
-      ["tools", "▦", "Ouvrir les outils", "Conversions, budget optique et calculs de pertes."],
+      ["tools", "▦", "Ouvrir les outils", "Position GPS et repères de longueurs d'onde."],
       ["docs", "▤", "Consulter la documentation", "Retrouver rapidement une notion FTTH."],
       ["documents", "▧", "Créer un document", "Préparer une fiche et l'imprimer ou l'enregistrer en PDF."],
       ["safety", "＋", "Consulter la sécurité", "Checklists et rappels de prévention terrain."]
@@ -551,28 +551,39 @@ function renderDiagnostic() {
 }
 
 function renderTools() {
+  const isLoggedIn = Boolean(state.auth.user);
+
+  const gpsPanel = isLoggedIn
+    ? '<div class="panel">' +
+      "<h3>Position GPS</h3>" +
+      '<p class="muted">Récupérez vos coordonnées actuelles et copiez-les en un clic.</p>' +
+      '<div class="row" style="margin-top:12px">' +
+      '<button class="btn primary" id="gpsGetBtn" type="button">Prendre ma position</button>' +
+      '<button class="btn subtle" id="gpsCopyBtn" type="button" disabled>Copier</button>' +
+      "</div>" +
+      '<div class="field" style="margin-top:14px">' +
+      '<label for="gpsCoordsOut">Coordonnées (latitude, longitude)</label>' +
+      '<input id="gpsCoordsOut" type="text" readonly placeholder="Aucune position relevée">' +
+      "</div>" +
+      '<div class="result" id="gpsStatus">En attente d\'un relevé GPS.</div>' +
+      "</div>"
+    : '<div class="panel">' +
+      '<div class="row between"><h3>Position GPS</h3><span class="tag">Compte requis</span></div>' +
+      '<p class="muted">Le relevé de position GPS est réservé aux utilisateurs connectés.</p>' +
+      '<div class="row" style="margin-top:12px">' +
+      '<button class="btn primary" data-page="espace" type="button">Se connecter →</button>' +
+      "</div>" +
+      "</div>";
+
   return (
-    header("Boîte à outils", "Outils terrain", "Calculs et repères locaux, sans compte.") +
+    header("Boîte à outils", "Outils terrain", "Repères et relevés rapides.") +
     '<div class="grid">' +
-    '<div class="panel">' +
-    "<h3>Position GPS</h3>" +
-    '<p class="muted">Récupérez vos coordonnées actuelles et copiez-les en un clic.</p>' +
-    '<div class="row" style="margin-top:12px">' +
-    '<button class="btn primary" id="gpsGetBtn" type="button">Prendre ma position</button>' +
-    '<button class="btn subtle" id="gpsCopyBtn" type="button" disabled>Copier</button>' +
-    "</div>" +
-    '<div class="field" style="margin-top:14px">' +
-    '<label for="gpsCoordsOut">Coordonnées (latitude, longitude)</label>' +
-    '<input id="gpsCoordsOut" type="text" readonly placeholder="Aucune position relevée">' +
-    "</div>" +
-    '<div class="result" id="gpsStatus">En attente d\'un relevé GPS.</div>' +
-    "</div>" +
+    gpsPanel +
     '<div class="panel">' +
     "<h3>Configuration de la longueur d'onde sur le Photomètre:</h3>" +
     '<p class="muted">Repères indicatifs, selon technologie et architecture.</p>' +
     '<div class="check"><b>1490 nm</b><span class="muted">Orange / Bouygues Tel / SFR</span></div>' +
     '<div class="check"><b>1550 nm</b><span class="muted">Free</span></div>' +
-    "</div>" +
     "</div>"
   );
 }
@@ -716,7 +727,7 @@ function bindPage() {
     render();
   });
 
-const gpsGetBtn = $("#gpsGetBtn");
+  const gpsGetBtn = $("#gpsGetBtn");
   const gpsCopyBtn = $("#gpsCopyBtn");
   const gpsOut = $("#gpsCoordsOut");
   const gpsStatus = $("#gpsStatus");
@@ -726,6 +737,10 @@ const gpsGetBtn = $("#gpsGetBtn");
   };
 
   gpsGetBtn?.addEventListener("click", () => {
+    if (!state.auth.user) {
+      go("espace");
+      return;
+    }
     if (!("geolocation" in navigator)) {
       setGpsStatus('<span class="danger">La géolocalisation n\'est pas supportée par ce navigateur.</span>');
       return;
@@ -770,6 +785,7 @@ const gpsGetBtn = $("#gpsGetBtn");
   });
 
   gpsCopyBtn?.addEventListener("click", async () => {
+    if (!state.auth.user) return;
     const text = gpsOut?.value?.trim();
     if (!text) return;
 
