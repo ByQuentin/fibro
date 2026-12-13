@@ -568,12 +568,10 @@ function renderTools() {
     '<div class="result" id="gpsStatus">En attente d\'un relevé GPS.</div>' +
     "</div>" +
     '<div class="panel">' +
-    "<h3>Longueurs d'onde usuelles</h3>" +
+    "<h3>Configuration de la longueur d'onde sur le Photomètre:</h3>" +
     '<p class="muted">Repères indicatifs, selon technologie et architecture.</p>' +
-    '<div class="check"><b>1310 nm</b><span class="muted">Transmission selon systèmes</span></div>' +
-    '<div class="check"><b>1490 nm</b><span class="muted">Downstream GPON courant</span></div>' +
-    '<div class="check"><b>1550 nm</b><span class="muted">Vidéo RF / mesure selon réseau</span></div>' +
-    '<div class="check"><b>1577 nm</b><span class="muted">Downstream XGS-PON courant</span></div>' +
+    '<div class="check"><b>1490 nm</b><span class="muted">Orange / Bouygues Tel / SFR</span></div>' +
+    '<div class="check"><b>1550 nm</b><span class="muted">Free</span></div>' +
     "</div>" +
     "</div>"
   );
