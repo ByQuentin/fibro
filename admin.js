@@ -21,10 +21,10 @@ let supabaseLoading = null;
 
 function escHtml(v) {
   return String(v ?? "")
-    .replaceAll("&", "&")
-    .replaceAll("<", "<")
-    .replaceAll(">", ">")
-.replaceAll('"', "&quot;");
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 }
 
 function setTheme(t) {
@@ -359,16 +359,22 @@ function renderUsersWorkspace() {
     "</div>" +
     '<span class="tag">Utilisateurs</span>' +
     '<h3 style="margin:8px 0 4px">Comptes inscrits</h3>' +
-    '<p class="muted" style="margin:0 0 10px">Liste des profils enregistrés dans l\'application.</p>' +
+    '<p class="muted" style="margin:0 0 10px">Gérez les droits administrateur des comptes enregistrés.</p>' +
     (state.profiles.length
       ? state.profiles
-          .map(
-            (p) =>
+          .map((p) => {
+            const isSelf = state.user && String(p.id) === String(state.user.id);
+            const nextRole = !p.is_admin;
+            return (
               '<div class="check">' +
               `<div><b>${escHtml(p.email || p.id)}</b><div class="muted" style="font-size:12px">${p.is_admin ? "Administrateur" : "Utilisateur"}</div></div>` +
+              '<div class="row">' +
               `<span class="tag">${p.is_admin ? "Admin" : "Membre"}</span>` +
+              `<button class="btn ${p.is_admin ? "subtle" : "primary"}" data-toggle-admin="${escHtml(p.id)}" data-next-admin="${nextRole ? "true" : "false"}" ${isSelf && p.is_admin ? "disabled" : ""} type="button">${p.is_admin ? "Retirer admin" : "Passer admin"}</button>` +
+              "</div>" +
               "</div>"
-          )
+            );
+          })
           .join("")
       : '<p class="muted">Aucun profil chargé ou table profiles non accessible.</p>') +
     "</div>"
@@ -485,6 +491,30 @@ function bindAdminEvents() {
     state.openedModule = null;
     state.message = null;
     render();
+  });
+  document.querySelectorAll("[data-toggle-admin]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const targetId = btn.dataset.toggleAdmin;
+      const nextIsAdmin = btn.dataset.nextAdmin === "true";
+      if (!targetId) return;
+
+      btn.disabled = true;
+      try {
+        const client = await ensureSupabase();
+        const { error } = await client
+          .from("profiles")
+          .update({ is_admin: nextIsAdmin })
+          .eq("id", targetId);
+        if (error) throw error;
+        state.message = nextIsAdmin
+          ? "Droits administrateur accordés."
+          : "Droits administrateur retirés.";
+        await loadAllAdminData();
+      } catch (err) {
+        state.message = err.message || "Erreur lors de la mise à jour du rôle.";
+        render();
+      }
+    });
   });
 
   $("#openTplFormBtn")?.addEventListener("click", () => {
