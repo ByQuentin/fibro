@@ -100,33 +100,129 @@ function normalizeReasons(raw) {
   return ["Autre"];
 }
 
-function parseQuestionsInput(text) {
-  return String(text || "")
+// Syntaxe d'un arbre de diagnostic :
+//   #identifiant: Texte de la question
+//   - Réponse 1 -> identifiant_suivant
+//   - Réponse 2 -> autre_identifiant
+//
+//   #identifiant_resultat
+//   Conseil 1
+//   Conseil 2
+//   !! Mise en garde (optionnelle, une ou plusieurs lignes commençant par !!)
+//
+// Chaque bloc est séparé par une ligne vide. Le premier bloc du texte est le point de départ.
+function parseDiagTreeInput(text) {
+  const blocks = String(text || "")
     .split(/\n\s*\n/)
-    .map((block) => {
-      const lines = block
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      if (!lines.length) return null;
-      const q = lines[0];
-      const a = lines
-        .slice(1)
-        .map((l) => l.replace(/^[-*]\s*/, "").trim())
-        .filter(Boolean);
-      return q ? { q, a: a.length ? a : ["Oui", "Non"] } : null;
-    })
+    .map((b) => b.trim())
     .filter(Boolean);
+
+  const nodes = {};
+  let start = null;
+  const errors = [];
+
+  blocks.forEach((block) => {
+    const lines = block
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (!lines.length) return;
+    const head = lines[0];
+    const qMatch = head.match(/^#([a-zA-Z0-9_-]+)\s*:\s*(.+)$/);
+    const rMatch = head.match(/^#([a-zA-Z0-9_-]+)\s*$/);
+
+    if (qMatch) {
+      const id = qMatch[1];
+      const qText = qMatch[2].trim();
+      const options = [];
+      lines.slice(1).forEach((line) => {
+        const m = line.match(/^[-*]\s*(.+?)\s*->\s*([a-zA-Z0-9_-]+)\s*$/);
+        if (m) options.push({ label: m[1].trim(), next: m[2].trim() });
+        else errors.push(`Ligne ignorée (format attendu "- Réponse -> identifiant") : "${line}"`);
+      });
+      if (!qText || !options.length) {
+        errors.push(`Bloc "#${id}" incomplet : il faut un texte de question et au moins une réponse.`);
+        return;
+      }
+      nodes[id] = { type: "question", text: qText, options };
+      if (!start) start = id;
+    } else if (rMatch) {
+      const id = rMatch[1];
+      const advice = [];
+      let caution = "";
+      lines.slice(1).forEach((line) => {
+        if (/^!!/.test(line)) {
+          caution = (caution ? caution + " " : "") + line.replace(/^!!\s*/, "").trim();
+        } else {
+          const cleaned = line.replace(/^[-*]\s*/, "").trim();
+          if (cleaned) advice.push(cleaned);
+        }
+      });
+      nodes[id] = { type: "result", advice, caution };
+      if (!start) start = id;
+    } else {
+      errors.push(`En-tête de bloc invalide : "${head}" (attendu "#id: Question" ou "#id" pour un résultat).`);
+    }
+  });
+
+  if (start) {
+    Object.values(nodes).forEach((n) => {
+      if (n.type === "question") {
+        n.options.forEach((o) => {
+          if (!nodes[o.next]) errors.push(`La réponse "${o.label}" pointe vers "${o.next}", qui n'existe pas.`);
+        });
+      }
+    });
+  }
+
+  return { start, nodes, errors };
 }
 
-function formatQuestionsForTextarea(questions) {
-  if (!Array.isArray(questions) || !questions.length) return "";
-  return questions
-    .map((item) => {
-      const opts = Array.isArray(item.a) ? item.a.map((opt) => `- ${opt}`).join("\n") : "";
-      return `${item.q}\n${opts}`;
-    })
-    .join("\n\n");
+function formatDiagTreeForTextarea(editingDiag) {
+  if (!editingDiag) return "";
+  let raw = editingDiag.questions;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch (_) {
+      raw = null;
+    }
+  }
+
+  if (raw && typeof raw === "object" && !Array.isArray(raw) && raw.nodes) {
+    const ids = [raw.start, ...Object.keys(raw.nodes).filter((k) => k !== raw.start)];
+    return ids
+      .map((id) => {
+        const n = raw.nodes[id];
+        if (!n) return "";
+        if (n.type === "result") {
+          const lines = [`#${id}`, ...(n.advice || [])];
+          if (n.caution) lines.push(`!! ${n.caution}`);
+          return lines.join("\n");
+        }
+        const lines = [`#${id}: ${n.text}`, ...(n.options || []).map((o) => `- ${o.label} -> ${o.next}`)];
+        return lines.join("\n");
+      })
+      .filter(Boolean)
+      .join("\n\n");
+  }
+
+  // Ancien format (liste linéaire) : conversion automatique en chaîne #q1 -> #q2 -> ... -> #resultat
+  const list = Array.isArray(raw) ? raw : [];
+  if (!list.length) return "";
+  const blocks = list.map((item, i) => {
+    const id = `q${i + 1}`;
+    const nextId = i < list.length - 1 ? `q${i + 2}` : "resultat";
+    const opts = (Array.isArray(item.a) ? item.a : []).map((label) => `- ${label} -> ${nextId}`).join("\n");
+    return `#${id}: ${item.q}\n${opts}`;
+  });
+  const adviceList = Array.isArray(editingDiag.advice)
+    ? editingDiag.advice
+    : parseLinesInput(editingDiag.advice || "");
+  const resultLines = ["#resultat", ...adviceList];
+  if (editingDiag.caution) resultLines.push(`!! ${editingDiag.caution}`);
+  blocks.push(resultLines.join("\n"));
+  return blocks.join("\n\n");
 }
 
 function parseLinesInput(text) {
@@ -292,8 +388,27 @@ Autre">${escHtml(reasonsText)}</textarea></div>` +
 function renderDiagnosticsWorkspace() {
   const editingDiag = state.diagnostics.find((d) => String(d.id) === String(state.editingDiagId)) || null;
   const showForm = state.diagFormOpen || Boolean(editingDiag);
-  const adviceText = editingDiag && Array.isArray(editingDiag.advice) ? editingDiag.advice.join("\n") : "";
-  const questionsText = editingDiag ? formatQuestionsForTextarea(editingDiag.questions) : "";
+  const questionsText = editingDiag ? formatDiagTreeForTextarea(editingDiag) : "";
+
+  const treePlaceholder = `#depart: Le signal est-il présent en amont ?
+- Oui -> connecteurs
+- Non -> r_absent
+
+#connecteurs: Les connecteurs ont-ils été nettoyés ?
+- Oui -> r_ok
+- Non -> r_nettoyer
+
+#r_absent
+Vérifier le cordon de mesure et l'étalonnage de l'appareil.
+Comparer la présence du signal entre PTO et PBO.
+!! Ne jamais conclure à une fibre coupée sur une seule mesure.
+
+#r_nettoyer
+Inspecter et nettoyer les connecteurs avec le matériel adapté.
+Refaire la mesure après nettoyage.
+
+#r_ok
+La chaîne optique semble correcte : vérifier le service côté client.`;
 
   const formHtml = showForm
     ? '<div class="item-card" style="background:var(--surface);margin-top:16px">' +
@@ -304,18 +419,13 @@ function renderDiagnosticsWorkspace() {
       "</div>" +
       `<div class="field"><label>Titre du diagnostic</label><input id="diagTitle" value="${escHtml(editingDiag?.title || "")}" placeholder="Ex. Puissance faible au PBO"></div>` +
       `<div class="field"><label>Description courte</label><input id="diagDesc" value="${escHtml(editingDiag?.description || "")}" placeholder="Ex. Écart de signal relevé sur le point de branchement"></div>` +
-      '<div class="field"><label>Questions et choix de réponse (1 question suivie de lignes "- Choix", bloc vide entre chaque question)</label>' +
-      `<textarea id="diagQuestions" rows="6" placeholder="Le signal est-il présent en amont ?
-- Oui
-- Non
-
-Les connecteurs ont-ils été nettoyés ?
-- Oui
-- Non">${escHtml(questionsText)}</textarea></div>` +
-      '<div class="field"><label>Vérifications / conseils (1 ligne par conseil)</label>' +
-      `<textarea id="diagAdvice" rows="4" placeholder="Vérifier la propreté des connecteurs
-Contrôler le rayon de courbure">${escHtml(adviceText)}</textarea></div>` +
-      `<div class="field"><label>Mise en garde / vigilance</label><input id="diagCaution" value="${escHtml(editingDiag?.caution || "")}" placeholder="Ex. Respecter les règles de sécurité optique et la procédure exploitant."></div>` +
+      '<div class="field"><label>Arbre de diagnostic</label>' +
+      '<div class="callout" style="margin-bottom:8px;font-size:12px">' +
+      'Un bloc par ligne vide. Question : <code>#id: texte</code> puis des lignes <code>- Réponse -> id_suivant</code>. ' +
+      'Résultat final : <code>#id</code> (sans « : ») suivi des conseils (1 par ligne) et, en option, d\'une ligne <code>!! mise en garde</code>. ' +
+      'Le premier bloc du texte est le point de départ du parcours.' +
+      "</div>" +
+      `<textarea id="diagQuestions" rows="14" placeholder="${escHtml(treePlaceholder)}">${escHtml(questionsText)}</textarea></div>` +
       '<div class="row">' +
       `<button class="btn primary" id="saveDiagBtn" type="button">${editingDiag ? "Enregistrer" : "Créer le diagnostic"}</button>` +
       '<button class="btn subtle" id="closeDiagFormBtn" type="button">Fermer</button>' +
@@ -335,7 +445,20 @@ Contrôler le rayon de courbure">${escHtml(adviceText)}</textarea></div>` +
     (state.diagnostics.length
       ? state.diagnostics
           .map((d, idx) => {
-            const qCount = Array.isArray(d.questions) ? d.questions.length : 0;
+            let raw = d.questions;
+            if (typeof raw === "string") {
+              try {
+                raw = JSON.parse(raw);
+              } catch (_) {
+                raw = null;
+              }
+            }
+            const qCount =
+              raw && typeof raw === "object" && !Array.isArray(raw) && raw.nodes
+                ? Object.values(raw.nodes).filter((n) => n && n.type === "question").length
+                : Array.isArray(raw)
+                ? raw.length
+                : 0;
             return (
               '<div class="item-card"><div class="row between">' +
               `<div><b>${idx + 1}. ${escHtml(d.title)}</b><div class="muted" style="font-size:12px;margin-top:3px">${escHtml(d.description || "")} • ${qCount} étape(s)</div></div>` +
@@ -641,13 +764,25 @@ function bindAdminEvents() {
       return;
     }
 
+    const parsed = parseDiagTreeInput($("#diagQuestions")?.value || "");
+    if (!parsed.start || !Object.keys(parsed.nodes).length) {
+      state.message = "L'arbre de diagnostic est vide ou mal formé. Voir l'exemple affiché au-dessus du champ.";
+      render();
+      return;
+    }
+    if (parsed.errors.length) {
+      state.message = "Arbre non enregistré, corrigez d'abord : " + parsed.errors.slice(0, 4).join(" — ");
+      render();
+      return;
+    }
+
     const payload = {
       id,
       title,
       description: $("#diagDesc")?.value.trim() || "",
-      questions: parseQuestionsInput($("#diagQuestions")?.value || ""),
-      advice: parseLinesInput($("#diagAdvice")?.value || ""),
-      caution: $("#diagCaution")?.value.trim() || "",
+      questions: { start: parsed.start, nodes: parsed.nodes },
+      advice: [],
+      caution: "",
       sort_order: Number($("#diagOrder")?.value) || state.diagnostics.length + 1
     };
 

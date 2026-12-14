@@ -206,6 +206,47 @@ const diagnoses = [
   }
 ];
 
+function buildDiagTree(entry) {
+  const q = entry && entry.questions;
+  if (q && typeof q === "object" && !Array.isArray(q) && q.nodes && typeof q.nodes === "object") {
+    const start = q.start && q.nodes[q.start] ? q.start : Object.keys(q.nodes)[0];
+    return { start, nodes: q.nodes };
+  }
+  const list = Array.isArray(q) ? q : [];
+  if (!list.length) {
+    return {
+      start: "resultat",
+      nodes: {
+        resultat: {
+          type: "result",
+          advice: Array.isArray(entry && entry.advice) ? entry.advice : [],
+          caution: (entry && entry.caution) || ""
+        }
+      }
+    };
+  }
+  const nodes = {};
+  list.forEach((item, i) => {
+    const id = `q${i}`;
+    const nextId = i < list.length - 1 ? `q${i + 1}` : "resultat";
+    nodes[id] = {
+      type: "question",
+      text: item.q,
+      options: (item.a || []).map((label) => ({ label, next: nextId }))
+    };
+  });
+  nodes.resultat = {
+    type: "result",
+    advice: Array.isArray(entry.advice) ? entry.advice : [],
+    caution: entry.caution || ""
+  };
+  return { start: "q0", nodes };
+}
+
+diagnoses.forEach((d) => {
+  d.tree = buildDiagTree(d);
+});
+
 window.DEFAULT_DIAGNOSES = diagnoses;
 
 const docs = [
@@ -234,8 +275,8 @@ const state = {
   page: "home",
   theme: localStorage.getItem("fa-theme") || "light",
   diag: null,
-  diagStep: 0,
-  diagAnswers: [],
+  diagNodeId: null,
+  diagPath: [],
   customDiagnoses: null,
   docSearch: "",
   templates: DEFAULT_DOC_TEMPLATES.slice(),
@@ -376,6 +417,30 @@ function normalizeDiagQuestions(raw) {
       list = [];
     }
   }
+  if (list && typeof list === "object" && !Array.isArray(list) && list.nodes && typeof list.nodes === "object") {
+    const nodes = {};
+    Object.entries(list.nodes).forEach(([id, n]) => {
+      if (!n || typeof n !== "object") return;
+      if (n.type === "result") {
+        nodes[id] = {
+          type: "result",
+          advice: normalizeStringList(n.advice),
+          caution: String(n.caution || "").trim()
+        };
+      } else {
+        const text = String(n.text || "").trim();
+        const options = Array.isArray(n.options)
+          ? n.options
+              .map((o) => ({ label: String((o && o.label) || "").trim(), next: String((o && o.next) || "").trim() }))
+              .filter((o) => o.label && o.next)
+          : [];
+        if (text && options.length) nodes[id] = { type: "question", text, options };
+      }
+    });
+    const start = list.start && nodes[list.start] ? list.start : Object.keys(nodes)[0];
+    if (start) return { start, nodes };
+    return [];
+  }
   if (!Array.isArray(list)) return [];
   return list
     .map((item) => {
@@ -428,15 +493,19 @@ async function loadDiagnostics(force = false) {
     );
     if (error) throw error;
     if (Array.isArray(data) && data.length) {
-      state.customDiagnoses = data.map((row, idx) => ({
-        id: row.id || `diag-${idx + 1}`,
-        title: row.title || "Diagnostic sans titre",
-        desc: row.description || "",
-        questions: normalizeDiagQuestions(row.questions),
-        advice: normalizeStringList(row.advice),
-        caution: row.caution || "",
-        sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : idx + 1
-      }));
+      state.customDiagnoses = data.map((row, idx) => {
+        const entry = {
+          id: row.id || `diag-${idx + 1}`,
+          title: row.title || "Diagnostic sans titre",
+          desc: row.description || "",
+          questions: normalizeDiagQuestions(row.questions),
+          advice: normalizeStringList(row.advice),
+          caution: row.caution || "",
+          sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : idx + 1
+        };
+        entry.tree = buildDiagTree(entry);
+        return entry;
+      });
     } else {
       state.customDiagnoses = null;
     }
@@ -610,31 +679,36 @@ function renderDiagnostic() {
     state.diag = null;
     return renderDiagnostic();
   }
-  if (state.diagStep < d.questions.length) {
-    const q = d.questions[state.diagStep];
+  const tree = d.tree || buildDiagTree(d);
+  const nodeId = state.diagNodeId || tree.start;
+  const node = tree.nodes[nodeId] || tree.nodes[tree.start];
+
+  if (node.type === "question") {
     return (
       header("Diagnostic guidé", d.title, d.desc) +
       '<div class="panel"><div class="row between"><span class="tag">Étape ' +
-      (state.diagStep + 1) +
-      " / " +
-      d.questions.length +
-      '</span><button class="btn subtle" id="diagBack">← Retour</button></div><div class="steps">' +
-      d.questions.map((_, i) => `<span class="step-dot ${i <= state.diagStep ? "done" : ""}"></span>`).join("") +
-      "</div><h3>" +
-      escHtml(q.q) +
+      (state.diagPath.length + 1) +
+      '</span><button class="btn subtle" id="diagBack">← Retour</button></div>' +
+      '<h3 style="margin-top:14px">' +
+      escHtml(node.text) +
       "</h3>" +
-      q.a.map((a) => `<label class="choice"><input type="radio" name="diagAnswer" value="${escHtml(a)}"> ${escHtml(a)}</label>`).join("") +
+      node.options
+        .map((o, i) => `<label class="choice"><input type="radio" name="diagAnswer" value="${i}"> ${escHtml(o.label)}</label>`)
+        .join("") +
       '<div class="row between" style="margin-top:16px"><button class="btn" id="diagCancel">Annuler</button><button class="btn primary" id="diagNext">Continuer →</button></div></div>'
     );
   }
+
   return (
     header("Résultat du parcours", "Pistes de vérification", d.title) +
     '<div class="panel"><div class="tag success">Parcours terminé</div><h3 style="margin-top:12px">Vérifications recommandées</h3><ol>' +
-    d.advice.map((x) => `<li style="margin:9px 0">${escHtml(x)}</li>`).join("") +
-    '</ol><div class="callout">' +
-    escHtml(d.caution) +
-    '</div><h3 style="margin-top:18px">Vos réponses</h3>' +
-    d.questions.map((q, i) => `<p><b>${escHtml(q.q)}</b><br><span class="muted">${escHtml(state.diagAnswers[i] || "Non renseigné")}</span></p>`).join("") +
+    (node.advice || []).map((x) => `<li style="margin:9px 0">${escHtml(x)}</li>`).join("") +
+    "</ol>" +
+    (node.caution ? `<div class="callout">${escHtml(node.caution)}</div>` : "") +
+    '<h3 style="margin-top:18px">Votre parcours</h3>' +
+    state.diagPath
+      .map((p) => `<p><b>${escHtml(p.question)}</b><br><span class="muted">${escHtml(p.answer)}</span></p>`)
+      .join("") +
     '<div class="row"><button class="btn primary" id="diagRestart">Nouveau diagnostic</button></div></div>'
   );
 }
@@ -781,15 +855,15 @@ function bindPage() {
   $$("[data-diag]").forEach((b) =>
     b.addEventListener("click", () => {
       state.diag = b.dataset.diag;
-      state.diagStep = 0;
-      state.diagAnswers = [];
+      state.diagNodeId = null;
+      state.diagPath = [];
       render();
     })
   );
   $("#diagBack")?.addEventListener("click", () => {
-    if (state.diagStep > 0) {
-      state.diagStep--;
-      state.diagAnswers.pop();
+    if (state.diagPath.length > 0) {
+      const prev = state.diagPath.pop();
+      state.diagNodeId = prev.nodeId;
       render();
     } else {
       state.diag = null;
@@ -806,14 +880,22 @@ function bindPage() {
       alert("Sélectionnez une réponse pour continuer.");
       return;
     }
-    state.diagAnswers[state.diagStep] = a.value;
-    state.diagStep++;
+    const diagList = getActiveDiagnoses();
+    const d = diagList.find((x) => x.id === state.diag);
+    if (!d) return;
+    const tree = d.tree || buildDiagTree(d);
+    const nodeId = state.diagNodeId || tree.start;
+    const node = tree.nodes[nodeId];
+    const opt = node.options[Number(a.value)];
+    if (!opt) return;
+    state.diagPath.push({ nodeId, question: node.text, answer: opt.label });
+    state.diagNodeId = opt.next;
     render();
   });
   $("#diagRestart")?.addEventListener("click", () => {
     state.diag = null;
-    state.diagStep = 0;
-    state.diagAnswers = [];
+    state.diagNodeId = null;
+    state.diagPath = [];
     render();
   });
 
